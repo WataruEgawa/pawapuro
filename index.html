@@ -76,7 +76,7 @@ const MOUND_W = [0, 0.25, 18.44];
 
 // ---------- audio ----------
 let AC = null, soundOn = true;
-function initAudio(){ if(AC) return; try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+function initAudio(){ if(AC) return; try{ AC = new (window.AudioContext||window.webkitAudioContext)(); bgmInit(); }catch(e){} }
 function noiseBuf(dur){ const b = AC.createBuffer(1, AC.sampleRate*dur, AC.sampleRate); const d=b.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1; return b; }
 function sfxNoise(dur, freq, q, vol, type='bandpass'){
   if(!AC||!soundOn) return; const s=AC.createBufferSource(); s.buffer=noiseBuf(dur);
@@ -101,6 +101,73 @@ const SFX = {
   fanfare(){ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>sfxTone(f,0.18,0.14,'square'),i*110)); },
   sad(){ [392,349,311,262].forEach((f,i)=>setTimeout(()=>sfxTone(f,0.25,0.12,'triangle'),i*180)); },
 };
+// ---------- BGM (original chiptune loops, synthesized live) ----------
+// events per bar: [step(0-15), midi, length in 16th steps]
+const TRACKS = {
+  title: { bpm:132, roots:[48,43,45,41], kick:[0,8], snare:[4,12], stab:[2,6,10,14], pump:true, lead:[
+    [[0,76,2],[2,79,2],[4,84,4],[8,83,2],[10,81,2],[12,79,4]],
+    [[0,79,2],[2,77,2],[4,76,2],[6,74,2],[8,74,6],[14,76,2]],
+    [[0,77,2],[2,76,2],[4,72,2],[6,76,2],[8,81,4],[12,79,4]],
+    [[0,77,2],[2,76,2],[4,74,2],[6,72,2],[8,74,4],[12,79,4]] ]},
+  game: { bpm:152, roots:[38,46,48,45], kick:[0,6,8,11], snare:[4,12], stab:[2,6,10,14], pump:false, lead:[
+    [[0,69,2],[2,69,1],[3,72,2],[5,74,2],[7,72,1],[8,69,2],[10,67,2],[12,65,2],[14,67,2]],
+    [[0,70,3],[3,69,1],[4,67,2],[6,65,2],[8,62,4],[12,65,2],[14,67,2]],
+    [[0,72,2],[2,72,1],[3,74,2],[5,76,2],[7,77,1],[8,76,2],[10,74,2],[12,72,2],[14,74,2]],
+    [[0,73,4],[4,76,4],[8,81,6],[14,79,1],[15,76,1]] ]},
+  chance: { bpm:168, roots:[41,43,40,45], kick:[0,4,8,12], snare:[4,12,14], stab:[0,3,6,8,11,14], pump:true, lead:[
+    [[0,72,2],[2,72,2],[4,72,2],[6,74,2],[8,76,4],[12,72,4]],
+    [[0,74,2],[2,74,2],[4,74,2],[6,76,2],[8,79,4],[12,74,4]],
+    [[0,76,2],[2,79,2],[4,83,4],[8,81,2],[10,79,2],[12,76,4]],
+    [[0,81,6],[6,80,2],[8,81,8]] ]},
+};
+const BGM = {cur:null, want:null, step:0, next:0, gain:null, noise:null};
+const mfreq = m=>440*Math.pow(2,(m-69)/12);
+function bgmInit(){
+  if(!AC || BGM.gain) return;
+  BGM.gain = AC.createGain(); BGM.gain.gain.value = soundOn?0.55:0; BGM.gain.connect(AC.destination);
+  BGM.noise = noiseBuf(1.0);
+  setInterval(bgmTick, 25);
+}
+function bgmNote(m, t, dur, type, vol, filt){
+  const o=AC.createOscillator(); o.type=type; o.frequency.value=mfreq(m);
+  const g=AC.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(vol,t+0.006);
+  g.gain.setValueAtTime(vol*0.75,t+dur*0.55); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  let node=o; if(filt){ const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=filt; o.connect(f); node=f; }
+  node.connect(g); g.connect(BGM.gain); o.start(t); o.stop(t+dur+0.03);
+}
+function bgmDrum(kind, t){
+  if(kind==='kick'){ const o=AC.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(150,t); o.frequency.exponentialRampToValueAtTime(42,t+0.12);
+    const g=AC.createGain(); g.gain.setValueAtTime(0.55,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.16); o.connect(g); g.connect(BGM.gain); o.start(t); o.stop(t+0.18); return; }
+  const s=AC.createBufferSource(); s.buffer=BGM.noise; const f=AC.createBiquadFilter(); const g=AC.createGain();
+  if(kind==='snare'){ f.type='bandpass'; f.frequency.value=1900; f.Q.value=0.8; g.gain.setValueAtTime(0.28,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.14); }
+  else { f.type='highpass'; f.frequency.value=7000; g.gain.setValueAtTime(kind==='ohat'?0.07:0.045,t); g.gain.exponentialRampToValueAtTime(0.001,t+(kind==='ohat'?0.12:0.04)); }
+  s.connect(f); f.connect(g); g.connect(BGM.gain); s.start(t, Math.random()*0.5); s.stop(t+0.2);
+}
+function bgmStep(tr, step, t){
+  const sd = 60/tr.bpm/4, bar = Math.floor(step/16), st = step%16, root = tr.roots[bar];
+  for(const ev of tr.lead[bar]) if(ev[0]===st){ bgmNote(ev[1], t, ev[2]*sd*0.95, 'square', 0.075, 3200); bgmNote(ev[1]+0.08, t, ev[2]*sd*0.95, 'square', 0.035, 2400); bgmNote(ev[1]-12, t, ev[2]*sd*0.9, 'triangle', 0.05); }
+  if(st%2===0){ const bm = root-12 + (tr.pump && st%4===2 ? 12 : 0); bgmNote(bm, t, sd*1.8, 'sawtooth', 0.11, 700); bgmNote(bm, t, sd*1.8, 'triangle', 0.16); }
+  if(tr.stab.includes(st)){ [12,19,24].forEach(iv=>bgmNote(root+iv, t, sd*0.9, 'sawtooth', 0.022, 2600)); }
+  if(tr.kick.includes(st)) bgmDrum('kick', t);
+  if(tr.snare.includes(st)) bgmDrum('snare', t);
+  if(st%2===0) bgmDrum(st%4===2?'ohat':'hat', t);
+}
+function bgmTick(){
+  if(!AC || !BGM.gain) return;
+  BGM.gain.gain.setTargetAtTime(soundOn?0.55:0, AC.currentTime, 0.05);
+  if(BGM.want!==BGM.cur && (BGM.cur===null || BGM.step%16===0 || BGM.want===null)){ BGM.cur=BGM.want; BGM.step=0; BGM.next=AC.currentTime+0.05; }
+  const tr = TRACKS[BGM.cur]; if(!tr) return;
+  if(BGM.next < AC.currentTime-0.2) BGM.next = AC.currentTime+0.05;
+  while(BGM.next < AC.currentTime+0.12){ bgmStep(tr, BGM.step, BGM.next); BGM.next += 60/tr.bpm/4; BGM.step=(BGM.step+1)%64;
+    if(BGM.want!==BGM.cur && BGM.step%16===0) break; }
+}
+function wantedTrack(){
+  if(scene==='title') return 'title';
+  if(scene==='end') return null;
+  if(!G) return null;
+  if(playerBatting() && (G.bases[1]||G.bases[2])) return 'chance';
+  return 'game';
+}
 const vib = ms=>{ try{ navigator.vibrate && navigator.vibrate(ms); }catch(e){} };
 
 // ---------- data ----------
@@ -196,7 +263,8 @@ function createPitch(type, tx, ty, speedKmh, wobble, brkMul=1){
   const dur = 120/spd;
   const endPx = proj(CAM_BAT, end[0], end[1], end[2]);
   return { type, spd, zx, zy, end, endPx, brk, dur, t:0, col:P.col,
-    inZone: Math.abs(zx)<=1.1 && Math.abs(zy)<=1.1 };
+    inZone: Math.abs(zx)<=1.1 && Math.abs(zy)<=1.1,
+    hbp: zx <= -1.72 && zy >= -1.9 && zy <= 1.75 };
 }
 function ballWorld(b, t){
   const k = Math.pow(clamp(t,0,1), 2.4);
@@ -216,6 +284,7 @@ function cpuChoosePitch(){
   if(Math.random()<zoneChance){ tx=rnd(-0.8,0.8); ty=rnd(-0.8,0.8); }
   else { const side=pick([-1,1]); if(Math.random()<0.5){ tx=side*rnd(1.25,1.6); ty=rnd(-1,1);} else { tx=rnd(-1,1); ty=side*rnd(1.25,1.6);} }
   if(type==='フォーク' && G.strikes===2) ty = rnd(0.6,1.4);
+  if(Math.random() < 0.035*G.D.cpuPitch){ tx = rnd(-2.3,-1.9); ty = rnd(-1.2,0.6); type = pick(['ストレート','シュート']); }  // wild one, inside
   // aim inside after break so breaking balls finish where intended
   const spd = p.maxSpd * (0.92+0.08*p.stamina);
   const pt = createPitch(type, tx, ty, spd, 0.10, G.D.cpuPitch);
@@ -275,7 +344,7 @@ function advance(res){
 const RES_TEXT = {
   single:'ヒット！', double:'ツーベース！！', triple:'スリーベース！！', hr:'ホームラン！！！',
   groundout:'ゴロアウト', lineout:'ライナーアウト', flyout:'フライアウト', popout:'ポップフライ',
-  dp:'ゲッツー…', sacfly:'犠牲フライ！', strikeout:'三振！', walk:'フォアボール'
+  dp:'ゲッツー…', sacfly:'犠牲フライ！', strikeout:'三振！', walk:'フォアボール', hbp:'デッドボール！'
 };
 function applyResult(res){
   const bat = curBatter();
@@ -289,14 +358,16 @@ function applyResult(res){
     if(finalRes==='sacfly') runs = advance('sacfly');
     else if(finalRes==='groundout') runs = advance('groundout');
     else if(isHit || res==='walk') runs = advance(res);
+    else if(res==='hbp') runs = advance('walk');
   }
-  if(res!=='walk'){ bat.ab++; }
+  if(res!=='walk' && res!=='hbp'){ bat.ab++; }
   if(isHit){ bat.h++; G.hits[playerBatting()?'p':'c']++; }
   if(res==='hr') bat.hr++;
   bat.rbi += runs;
   addRun(runs);
   const pB = playerBatting();
-  const good = pB ? (isHit||res==='walk'||finalRes==='sacfly') : !(isHit||res==='walk');
+  const free = res==='walk'||res==='hbp';
+  const good = pB ? (isHit||free||finalRes==='sacfly') : !(isHit||free);
   showResult(finalRes, runs, good);
   return finalRes;
 }
@@ -336,7 +407,7 @@ function endGame(){
 
 // ---------- pitch flow ----------
 function beginPitch(){
-  G.swing=null; G.batAnim=0; G.field=null; G.cpuSwing=null; G.target=null;
+  G.swing=null; if(!G.practice) G.batAnim=0; G.field=null; G.cpuSwing=null; G.target=null; G.hbp=null;
   if(playerBatting()){
     G.ball = cpuChoosePitch();
     G.phase='windup'; G.timer=0; G.pitchAnim=0;
@@ -354,6 +425,7 @@ function playerThrow(tx,ty){
   let swingP = inZ ? (G.strikes===2?0.88:0.68) : (G.strikes===2?0.42:0.22);
   if(!inZ && (b.type==='フォーク'||b.type==='スライダー')) swingP += 0.12;
   if(G.balls===3 && G.strikes<2 && !inZ) swingP*=0.5;
+  if(b.hbp || b.zx < -1.5) swingP = 0;
   if(Math.random()<swingP){
     const edge = Math.max(Math.abs(b.zx),Math.abs(b.zy));
     const brkMag = Math.hypot(PITCHES[b.type].bx, PITCHES[b.type].by);
@@ -378,6 +450,14 @@ function judgeNoSwing(){
     callout('ボール', '#9fe0ff');
   }
   G.phase='after'; G.timer=0;
+}
+function hitByPitch(){
+  SFX.mitt(); sfxTone(520,0.15,0.14,'square',-300); vib([40,30,40]);
+  shake = 8;
+  G.hbp = {t:0, x:G.ball.endPx.x, y:G.ball.endPx.y};
+  popups.push({text: playerBatting()? 'いてっ！' : 'ごめん！', x: 120, y: 470, t:0, life:1.2, size:26, col:'#fff', stroke:'#c0392b'});
+  G.balls=0; G.strikes=0;
+  applyResult('hbp');
 }
 function callout(t,col){ popups.push({text:t, x:W/2, y:215, t:0, life:0.9, size:30, col, stroke:'#222'}); }
 function strikeSwingMiss(){
@@ -487,18 +567,22 @@ function handleTap(p, e){
   if(playerBatting()){ if(e.pointerType==='mouse') doSwing(); return; }
   if(G.phase==='aim'){
     const zx = (p.x-ZC.x)/ZC.hw, zy=(p.y-ZC.y)/ZC.hh;
-    if(Math.abs(zx)<=1.9 && Math.abs(zy)<=1.8){
-      G.target={zx:clamp(zx,-1.7,1.7), zy:clamp(zy,-1.6,1.6)}; SFX.select();
+    if(zx>=-2.6 && zx<=1.9 && Math.abs(zy)<=1.8){
+      G.target={zx:clamp(zx,-2.4,1.7), zy:clamp(zy,-1.6,1.6)}; SFX.select();
       playerThrow(G.target.zx, G.target.zy);
     }
   }
 }
 function cursorSize(){ const m = curBatter().meet; return {rx: 27+m*17, ry: 20+m*11}; }
 function doSwing(){
-  if(!G || G.swing || !G.ball) return;
-  if(!(G.phase==='pitch' || G.phase==='windup')) return;
-  G.batAnim = 0.001;
-  if(G.phase==='windup'){ G.swing={early:true}; SFX.swish(); return; }
+  if(!G || scene!=='game' || !playerBatting()) return;
+  const live = G.phase==='pitch' && G.ball && !G.swing && G.ball.t<1.05;
+  if(!live){
+    // practice swing (素振り): any time no pitch is in flight
+    if(G.phase!=='pitch' && (G.batAnim===0 || G.batAnim>=1)){ G.batAnim=0.001; G.practice=true; G.practiceT=0; SFX.swish(); }
+    return;
+  }
+  G.batAnim = 0.001; G.practice=false;
   const b = G.ball;
   const dt = (b.t - 1) * b.dur;
   if(b.t < 0.5){ G.swing={early:true}; SFX.swish(); return; }
@@ -526,6 +610,7 @@ function update(dt){
   for(let i=particles.length-1;i>=0;i--){ const p=particles[i]; p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; if(p.kind==='conf'){p.rot+=p.vr*dt; p.vx+=Math.sin(tNow*3+i)*10*dt;} else p.vy+=200*dt; if(p.t>p.life) particles.splice(i,1); }
   for(let i=popups.length-1;i>=0;i--){ popups[i].t+=dt; if(popups[i].t>popups[i].life) popups.splice(i,1); }
   shake = Math.max(0, shake - dt*30); flash = Math.max(0, flash - dt*2);
+  BGM.want = wantedTrack();
   if(scene!=='game' || !G) { if(G) G.timer+=dt; return; }
   G.timer += dt;
   if(playerBatting()){
@@ -537,6 +622,9 @@ function update(dt){
     clampCursor();
   }
   if(G.batAnim>0) G.batAnim = Math.min(1, G.batAnim + dt*5);
+  if(G.practice && G.batAnim>=1){ G.practiceT+=dt; if(G.practiceT>0.15){ G.batAnim=0; G.practice=false; } }
+  // CPU batter takes practice swings while you aim
+  if(!playerBatting() && G.phase==='aim' && !G.practice && G.batAnim===0 && Math.random()<dt*0.35){ G.batAnim=0.001; G.practice=true; G.practiceT=0; }
   switch(G.phase){
     case 'banner': if(G.timer>1.8){ G.phase='ready'; G.timer=0; } break;
     case 'ready': if(G.timer>(playerBatting()?0.9:0.3)) beginPitch(); break;
@@ -547,7 +635,7 @@ function update(dt){
     case 'pitch': {
       const b=G.ball; b.t += dt/b.dur;
       if(!playerBatting() && G.cpuSwing && !G.cpuSwing.done){
-        if(G.batAnim===0 && b.t >= 1 + G.cpuSwing.dt/b.dur - 0.15) G.batAnim=0.001;
+        if(!G.cpuSwing.anim && b.t >= 1 + G.cpuSwing.dt/b.dur - 0.15){ G.cpuSwing.anim=true; G.practice=false; G.batAnim=0.001; }
         if(b.t >= 1){
           G.cpuSwing.done=true;
           const cs=G.cpuSwing; const dy = clamp(cs.ang,-cs.d,cs.d); const dx = Math.sqrt(Math.max(0,cs.d*cs.d-dy*dy));
@@ -559,6 +647,11 @@ function update(dt){
       if(playerBatting() && G.swing && !G.swing.early && !G.swing.resolved && b.t>=1){
         G.swing.resolved=true; G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
         resolveContact(G.swing.dt, G.swing.dx, G.swing.dy, G.swing.d, true); break;
+      }
+      if(b.hbp && b.t>=0.985 && !(G.swing && !G.swing.early)){
+        G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
+        if(G.swing) strikeSwingMiss(); else hitByPitch();
+        break;
       }
       if(b.t>=1.22){
         G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
@@ -578,6 +671,7 @@ function update(dt){
       }
       break; }
     case 'fieldres': case 'result':
+      if(G.hbp) G.hbp.t += dt;
       if(G.field){ G.field.t += dt/G.field.dur; const bp=fieldBallPos(G.field,G.field.t); G.field.trail.push(bp); if(G.field.trail.length>14) G.field.trail.shift(); }
       if(G.timer>2.0){ G.field=null; afterResult(); }
       break;
@@ -824,7 +918,9 @@ function drawWorld(o, cam){
 
 // ---------- batting-view actors ----------
 function drawBatter(team, swingT){
-  const x=96, y=640, s=2.05;
+  let x=96, y=640; const s=2.05;
+  const hit = G && G.hbp && G.hbp.t<1.8;
+  if(hit){ const k=G.hbp.t; x += Math.sin(k*40)*Math.max(0,4-k*4); y -= Math.max(0, Math.sin(k*Math.PI/0.5))*(k<0.5?14:0); }
   const t = swingT;
   chibi(x, y, s, team, {face:'back', num: String(team.idx+1)});
   const ang = t<=0 ? -2.05 + Math.sin(tNow*3)*0.08 : -2.05 + easeOut(t)*3.7;
@@ -836,7 +932,12 @@ function drawBatter(team, swingT){
   ctx.beginPath(); ctx.moveTo(0,-3); ctx.lineTo(86,-7.5); ctx.arc(86,0,7.5,-Math.PI/2,Math.PI/2); ctx.lineTo(0,3); ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.fillStyle='#ffd9b5'; ctx.beginPath(); ctx.arc(4,0,6.5,0,7); ctx.arc(15,0,6.5,0,7); ctx.fill(); ctx.stroke();
   ctx.restore();
+  if(hit){ // dizzy stars circling the batter's head
+    for(let i=0;i<3;i++){ const a=tNow*5+i*2.1; star(x+Math.cos(a)*30, y-150+Math.sin(a)*8, 7); }
+  }
 }
+function star(x,y,r){ ctx.save(); ctx.translate(x,y); ctx.fillStyle='#ffe14d'; ctx.strokeStyle='#b8860b'; ctx.lineWidth=1.5; ctx.beginPath();
+  for(let i=0;i<10;i++){ const rr2 = i%2? r*0.45 : r; const a=-Math.PI/2+i*Math.PI/5; ctx.lineTo(Math.cos(a)*rr2, Math.sin(a)*rr2); } ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); }
 function drawPitcher(team, anim){
   const p = proj(CAM_BAT, MOUND_W[0], MOUND_W[1], MOUND_W[2]);
   const s = p.s*1.85/70;
@@ -950,7 +1051,7 @@ function drawHUD(){
 }
 function drawControls(){
   if(playerBatting()){
-    const canSwing = (G.phase==='windup'||G.phase==='pitch') && !G.swing;
+    const canSwing = !(G.phase==='pitch' && G.swing);
     button(W-150, H-112, 132, 88, 'スイング', ()=>doSwing(), {col: canSwing?'#e8381f':'#a05a50', size:24});
     ctx.save(); ctx.globalAlpha=0.85; panel(14,H-112,W-186,88,14); ctx.restore();
     text('ここをなぞって', (14+W-172)/2, H-84, 13, '#fff');
@@ -967,7 +1068,7 @@ function drawAim(){
   const P = PITCHES[G.selPitch];
   ctx.save();
   ctx.setLineDash([5,5]); ctx.strokeStyle='rgba(255,255,255,0.5)'; ctx.lineWidth=1.5;
-  ctx.strokeRect(ZC.x-ZC.hw*1.8, ZC.y-ZC.hh*1.6, ZC.hw*3.6, ZC.hh*3.2);
+  ctx.strokeRect(ZC.x-ZC.hw*2.4, ZC.y-ZC.hh*1.6, ZC.hw*4.2, ZC.hh*3.2);
   ctx.setLineDash([]);
   // break preview: curved arrow from release-ish toward zone center
   const a = Math.sin(tNow*4)*0.5+0.5;
@@ -1061,6 +1162,7 @@ function drawGame(){
   if(G.ball && G.phase==='pitch' && playerBatting()) drawGuide(G.ball);
   if(G.ball && (G.phase==='pitch' || G.phase==='after') && G.ball.t<1.3) drawPitchBall(G.ball);
   drawBatter(bTeam, G.batAnim);
+  if(G.hbp && G.hbp.t<1.2){ const k=G.hbp.t; ballSprite(G.hbp.x - k*60, G.hbp.y - Math.sin(Math.min(1,k*1.6)*Math.PI)*40 + k*120, 9); }
   if(playerBatting()) drawCursor();
   if(G.phase==='after' && G.ball){ ctx.strokeStyle=G.ball.col; ctx.lineWidth=2.5; ctx.beginPath(); ctx.arc(G.ball.endPx.x,G.ball.endPx.y,10,0,7); ctx.stroke(); }
   drawHUD();
