@@ -180,17 +180,19 @@ const vib = ms=>{ try{ navigator.vibrate && navigator.vibrate(ms); }catch(e){} }
 
 // ---------- data ----------
 // bx/by: late break in zone units (+x = toward 1B side on screen, +y = down)
+// exp: how late the break kicks in (bigger = sharper, later). hump: upward arc in meters (curveball loop)
 const PITCHES = {
-  'ストレート': {spd:1.00, bx:0,     by:-0.15, col:'#ffffff'},
-  'スライダー': {spd:0.88, bx:0.95,  by:0.20,  col:'#5cc8ff'},
-  'カーブ':     {spd:0.77, bx:0.70,  by:1.15,  col:'#7cf07c'},
-  'フォーク':   {spd:0.90, bx:0,     by:1.35,  col:'#ff9de0'},
-  'シュート':   {spd:0.92, bx:-0.80, by:0.30,  col:'#ffd84d'},
+  'ストレート': {spd:1.00, bx:0,     by:-0.30, exp:1.6, hump:0,    col:'#ffffff'},
+  'スライダー': {spd:0.88, bx:2.40,  by:0.40,  exp:3.4, hump:0,    col:'#5cc8ff'},
+  'カーブ':     {spd:0.76, bx:1.40,  by:2.70,  exp:2.0, hump:0.75, col:'#7cf07c'},
+  'フォーク':   {spd:0.90, bx:0,     by:2.90,  exp:4.2, hump:0,    col:'#ff9de0'},
+  'シュート':   {spd:0.92, bx:-1.90, by:0.45,  exp:2.8, hump:0,    col:'#ffd84d'},
+  'シンカー':   {spd:0.85, bx:-1.50, by:2.00,  exp:3.0, hump:0.1,  col:'#ffb36b'},
 };
 const DIFF = {
-  'かんたん': {cpuPitch:0.75, cpuBat:0.70, win:1.35, cpuSpd:128, guide:1.0},
-  'ふつう':   {cpuPitch:0.95, cpuBat:0.88, win:1.10, cpuSpd:138, guide:0.55},
-  'むずかしい': {cpuPitch:1.15, cpuBat:1.05, win:0.90, cpuSpd:148, guide:0},
+  'かんたん': {cpuPitch:0.75, cpuBat:0.70, win:1.35, cpuSpd:126, guide:1.0,  slow:1.25},
+  'ふつう':   {cpuPitch:0.95, cpuBat:0.88, win:1.12, cpuSpd:136, guide:0.55, slow:1.10},
+  'むずかしい': {cpuPitch:1.10, cpuBat:1.05, win:0.92, cpuSpd:146, guide:0,    slow:1.00},
 };
 const POS = ['中','二','遊','一','三','左','右','捕','投'];
 function makeTeam(name, short, c1, c2, names, isPlayer){
@@ -202,7 +204,7 @@ function makeTeam(name, short, c1, c2, names, isPlayer){
   });
   return {name, short, c1, c2, lineup, idx:0, isPlayer,
     pitcher:{name: isPlayer?'ほしの':'くまだ', stamina:1, maxSpd: isPlayer?148:140,
-      arsenal: isPlayer? ['ストレート','スライダー','カーブ','フォーク','シュート'] : ['ストレート','スライダー','カーブ','フォーク']}};
+      arsenal: isPlayer? ['ストレート','スライダー','カーブ','フォーク','シュート'] : ['ストレート','スライダー','カーブ','フォーク','シンカー']}};
 }
 const TEAM_ME = {c1:'#ff8a1f', c2:'#fff6ea', short:'キャッツ'};
 const TEAM_CPU = {c1:'#2b4ea2', c2:'#eef2ff', short:'ゴリラーズ'};
@@ -268,17 +270,17 @@ function createPitch(type, tx, ty, speedKmh, wobble, brkMul=1){
   const zx = tx + gauss()*wobble, zy = ty + gauss()*wobble;
   const end = zoneToWorld(zx, zy);
   const brk = [P.bx*ZONE.hw*brkMul, -P.by*ZONE.hh*brkMul, 0];
-  const dur = 120/spd;
+  const dur = 120/spd * (G && G.D ? G.D.slow : 1);
   const endPx = proj(CAM_BAT, end[0], end[1], end[2]);
-  return { type, spd, zx, zy, end, endPx, brk, dur, t:0, col:P.col,
+  return { type, spd, zx, zy, end, endPx, brk, dur, t:0, col:P.col, exp:P.exp, hump:P.hump*brkMul,
     inZone: Math.abs(zx)<=1.1 && Math.abs(zy)<=1.1,
     hbp: zx <= -1.72 && zy >= -1.9 && zy <= 1.75 };
 }
 function ballWorld(b, t){
-  const k = Math.pow(clamp(t,0,1), 2.4);
-  const tt = Math.min(t,1);
+  const k = Math.pow(clamp(t,0,1), b.exp||2.4);
+  const tt = Math.min(Math.max(t,0),1);
   let x = lerp(RELEASE[0], b.end[0]-b.brk[0], tt) + b.brk[0]*k;
-  let y = lerp(RELEASE[1], b.end[1]-b.brk[1], tt) + b.brk[1]*k;
+  let y = lerp(RELEASE[1], b.end[1]-b.brk[1], tt) + b.brk[1]*k + (b.hump||0)*Math.sin(Math.PI*tt);
   let z = lerp(RELEASE[2], b.end[2], tt);
   if(t>1){ const e=t-1; z -= e*17; y -= e*1.2; x += (b.end[0]-RELEASE[0])/17*e*17; }
   return [x,y,z];
@@ -301,15 +303,17 @@ function cpuChoosePitch(){
 }
 
 // ---------- hit outcome ----------
-function decideOutcome(q, a, dir, pw){
-  const power = clamp(q*(0.6+0.6*pw) + rnd(-0.06,0.1), 0, 1.15);
+function decideOutcome(q, a, dir, pw, mode='meet'){
+  const pm = mode==='power' ? 1.22 : 0.9;
+  const power = clamp(q*(0.6+0.6*pw)*pm + rnd(-0.06,0.1), 0, 1.2);
+  const bonus = mode==='meet' ? 0.08 : 0;
   let kind, res;
   if(a < -0.38) kind='ground'; else if(a < 0.12) kind='liner'; else if(a < 0.65) kind='fly'; else kind='pop';
   const r = Math.random();
   if(kind==='ground'){
-    res = r < 0.3+0.4*power ? 'single' : 'groundout';
+    res = r < 0.3+0.4*power+bonus ? 'single' : 'groundout';
   } else if(kind==='liner'){
-    if(r < 0.55+0.38*power){ res = power>0.74 ? (Math.random()<0.15?'triple':'double') : 'single'; }
+    if(r < 0.55+0.38*power+bonus){ res = power>0.74 ? (Math.random()<0.15?'triple':'double') : 'single'; }
     else res='lineout';
   } else if(kind==='fly'){
     if(power>0.8 && a>0.15 && a<0.6) res='hr';
@@ -437,7 +441,7 @@ function playerThrow(tx,ty){
   if(Math.random()<swingP){
     const edge = Math.max(Math.abs(b.zx),Math.abs(b.zy));
     const brkMag = Math.hypot(PITCHES[b.type].bx, PITCHES[b.type].by);
-    const skill = D.cpuBat*(0.55+0.6*bat.meet) - (b.spd-130)/90 - brkMag*0.15 - Math.max(0,edge-0.6)*0.45 - (inZ?0:0.25);
+    const skill = D.cpuBat*(0.55+0.6*bat.meet) - (b.spd-130)/90 - brkMag*0.08 - Math.max(0,edge-0.6)*0.45 - (inZ?0:0.25);
     const dt = gauss()*clamp(0.11-skill*0.07, 0.025, 0.14);
     const d = clamp(Math.abs(gauss())*clamp(0.95-skill*0.55,0.25,1.2), 0, 2);
     const ang = gauss()*0.5 + 0.05;
@@ -480,21 +484,25 @@ function foul(){
   callout('ファウル', '#ffffff');
   G.phase='after'; G.timer=0;
 }
-function resolveContact(dt, dx, dy, d, isPlayer){
-  const win = (isPlayer? 0.12*G.D.win : 0.10);
+function timingCall(dt){ if(!playerBatting()) return; popups.push({text: dt<0?'はやい！':'おそい！', x:ZC.x, y:ZC.y+ZC.hh+40, t:0, life:0.8, size:20, col:'#fff', stroke:'#123a7a'}); }
+function resolveContact(dt, dx, dy, d, isPlayer, mode='meet'){
+  const win = isPlayer ? 0.15*G.D.win*(mode==='power'?0.85:1) : 0.10;
   const ad = Math.abs(dt);
-  if(ad > win*1.7 || d > 1.12){ strikeSwingMiss(); return; }
-  if(ad > win){ foul(); return; }
-  const tq = 1 - ad/win*0.5;
-  const q = clamp(Math.pow(clamp(1-d*0.92,0,1), 0.55) * tq, 0, 1);
-  if(q < 0.1 && Math.random()<0.6){ foul(); return; }
-  const a = clamp(-dy*0.9 + rnd(-0.2,0.2), -1.2, 1.2);
+  if(d > 1.0){ strikeSwingMiss(); return; }
+  if(ad > win*1.8){ strikeSwingMiss(); timingCall(dt); return; }
+  if(ad > win){ foul(); timingCall(dt); return; }
+  const tq = 1 - ad/win*0.45;
+  const q = clamp(Math.pow(1-d, 0.5) * tq, 0, 1);
+  if(q < 0.08 && Math.random()<0.6){ foul(); return; }
+  const a = clamp(-dy*1.0 + rnd(-0.18,0.18), -1.2, 1.2);
   const dir = clamp(dt/win, -1, 1)*0.8 + rnd(-0.2,0.2);
-  const o = decideOutcome(q, a, dir, curBatter().power);
-  SFX.bat(o.power); vib(30);
-  shake = 4 + o.power*6; flash = o.power>0.85?0.5:0.2;
-  G.field = makeFieldPlay(o);
-  G.phase='field'; G.timer=0;
+  const o = decideOutcome(q, a, dir, curBatter().power, mode);
+  SFX.bat(o.power); vib(o.power>0.8?[30,20,50]:30);
+  if(isPlayer && ad < win*0.25 && d < 0.45) popups.push({text:'ジャスト！', x:ZC.x, y:ZC.y+ZC.hh+34, t:0, life:0.7, size:22, col:'#ffe14d', stroke:'#e8381f'});
+  // hit-stop: freeze on the moment of contact, then cut to the field
+  G.contact = {x:G.ball.endPx.x, y:G.ball.endPx.y, p:o.power};
+  G.pendingField = makeFieldPlay(o);
+  G.phase='contact'; G.timer=0;
 }
 
 // ---------- field play (3D) ----------
@@ -551,28 +559,41 @@ cv.addEventListener('pointerdown', e=>{
   initAudio(); if(AC && AC.state==='suspended') AC.resume();
   const p = toLogical(e); e.preventDefault();
   for(let i=buttons.length-1;i>=0;i--){ const b=buttons[i]; if(p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h){ b.cb(); return; } }
-  activePointers.set(e.pointerId, p);
+  const onPad = scene==='game' && G && playerBatting() && inPad(p);
+  activePointers.set(e.pointerId, {x:p.x, y:p.y, pad:onPad});
+  if(onPad){ padSet(p); return; }
   handleTap(p, e);
 });
+cv.addEventListener('contextmenu', e=>e.preventDefault());
 cv.addEventListener('pointermove', e=>{
   const p = toLogical(e);
   if(e.pointerType==='mouse' && scene==='game' && G && playerBatting()){ G.cursor.x=p.x; G.cursor.y=p.y; clampCursor(); return; }
   if(!activePointers.has(e.pointerId)) return;
   const last = activePointers.get(e.pointerId);
-  if(scene==='game' && G && playerBatting()){ G.cursor.x += (p.x-last.x)*1.5; G.cursor.y += (p.y-last.y)*1.5; clampCursor(); }
-  activePointers.set(e.pointerId, p);
+  if(scene==='game' && G && playerBatting()){
+    if(last.pad) padSet(p);
+    else { G.cursor.x += (p.x-last.x)*1.7; G.cursor.y += (p.y-last.y)*1.7; clampCursor(); }
+  }
+  activePointers.set(e.pointerId, {x:p.x, y:p.y, pad:last.pad});
 });
 const endPtr = e=>activePointers.delete(e.pointerId);
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
 window.addEventListener('keydown', e=>{
   initAudio(); input.keys[e.key]=true;
-  if(e.key===' '||e.key==='Enter'){ e.preventDefault(); if(scene==='game' && G && playerBatting()) doSwing(); else if(scene==='title') newGame(); else if(scene==='end') scene='title'; }
+  if((e.key==='x'||e.key==='X'||e.key==='Shift') && scene==='game' && G && playerBatting()){ e.preventDefault(); doSwing('power'); return; }
+  if(e.key===' '||e.key==='Enter'||e.key==='z'||e.key==='Z'){ e.preventDefault(); if(scene==='game' && G && playerBatting()) doSwing('meet'); else if(scene==='title') newGame(); else if(scene==='end') scene='title'; }
 });
 window.addEventListener('keyup', e=>{ input.keys[e.key]=false; });
+const PAD = {x:12, y:H-178, w:196, h:160};
+const inPad = p=> p.x>=PAD.x && p.x<=PAD.x+PAD.w && p.y>=PAD.y && p.y<=PAD.y+PAD.h;
+function padSet(p){
+  const u = clamp((p.x-PAD.x)/PAD.w,0,1)*2-1, v = clamp((p.y-PAD.y)/PAD.h,0,1)*2-1;
+  G.cursor.x = ZC.x + u*ZC.hw*1.35; G.cursor.y = ZC.y + v*ZC.hh*1.35;
+}
 function clampCursor(){ G.cursor.x=clamp(G.cursor.x, ZC.x-ZC.hw*1.35, ZC.x+ZC.hw*1.35); G.cursor.y=clamp(G.cursor.y, ZC.y-ZC.hh*1.35, ZC.y+ZC.hh*1.35); }
 function handleTap(p, e){
   if(scene!=='game' || !G) return;
-  if(playerBatting()){ if(e.pointerType==='mouse') doSwing(); return; }
+  if(playerBatting()){ if(e.pointerType==='mouse') doSwing(e.button===2?'power':'meet'); return; }
   if(G.phase==='aim'){
     const zx = (p.x-ZC.x)/ZC.hw, zy=(p.y-ZC.y)/ZC.hh;
     if(zx>=-2.6 && zx<=1.9 && Math.abs(zy)<=1.8){
@@ -581,8 +602,9 @@ function handleTap(p, e){
     }
   }
 }
-function cursorSize(){ const m = curBatter().meet; return {rx: 27+m*17, ry: 20+m*11}; }
-function doSwing(){
+function cursorSize(){ const m = curBatter().meet; return {rx: 30+m*18, ry: 22+m*12}; }
+const POWER_CORE = 0.6;   // 強振 hits only with the inner part of the cursor
+function doSwing(mode='meet'){
   if(!G || scene!=='game' || !playerBatting()) return;
   const live = G.phase==='pitch' && G.ball && !G.swing && G.ball.t<1.05;
   if(!live){
@@ -594,11 +616,13 @@ function doSwing(){
   const b = G.ball;
   const dt = (b.t - 1) * b.dur;
   if(b.t < 0.5){ G.swing={early:true}; SFX.swish(); return; }
-  const cs = cursorSize();
-  const dx = (b.endPx.x - G.cursor.x)/cs.rx, dy = (b.endPx.y - G.cursor.y)/cs.ry;
+  const cs = cursorSize(); const k = mode==='power' ? POWER_CORE : 1;
+  const ballR = b.endPx.s*0.037*1.6;           // the ball itself has size: touching the cursor edge counts
+  const dx = (b.endPx.x - G.cursor.x)/(cs.rx*k+ballR), dy = (b.endPx.y - G.cursor.y)/(cs.ry*k+ballR);
   const d = Math.hypot(dx,dy);
-  G.swing = {dt, dx, dy, d};
-  if(b.t>=1){ G.swing.resolved=true; G.lastPitchInfo = `${b.spd}km/h ${b.type}`; resolveContact(dt, dx, dy, d, true); }
+  G.swing = {dt, dx, dy, d, mode};
+  if(mode==='power') G.powerFlash = 0.25;
+  if(b.t>=1){ G.swing.resolved=true; G.lastPitchInfo = `${b.spd}km/h ${b.type}`; resolveContact(dt, dx, dy, d, true, mode); }
 }
 
 // ---------- particles ----------
@@ -630,6 +654,7 @@ function update(dt){
     clampCursor();
   }
   if(G.batAnim>0) G.batAnim = Math.min(1, G.batAnim + dt*5);
+  if(G.powerFlash>0) G.powerFlash -= dt;
   if(G.practice && G.batAnim>=1){ G.practiceT+=dt; if(G.practiceT>0.15){ G.batAnim=0; G.practice=false; } }
   // CPU batter takes practice swings while you aim
   if(!playerBatting() && G.phase==='aim' && !G.practice && G.batAnim===0 && Math.random()<dt*0.35){ G.batAnim=0.001; G.practice=true; G.practiceT=0; }
@@ -639,6 +664,9 @@ function update(dt){
     case 'windup':
       G.pitchAnim = G.timer/0.9;
       if(G.timer>0.9){ G.phase='pitch'; G.timer=0; G.ball.t=0; }
+      break;
+    case 'contact':
+      if(G.timer > 0.1 + G.contact.p*0.12){ G.field = G.pendingField; G.pendingField=null; shake = 4 + G.contact.p*6; flash = G.contact.p>0.85?0.5:0.2; G.phase='field'; G.timer=0; }
       break;
     case 'pitch': {
       const b=G.ball; b.t += dt/b.dur;
@@ -654,7 +682,7 @@ function update(dt){
       }
       if(playerBatting() && G.swing && !G.swing.early && !G.swing.resolved && b.t>=1){
         G.swing.resolved=true; G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
-        resolveContact(G.swing.dt, G.swing.dx, G.swing.dy, G.swing.d, true); break;
+        resolveContact(G.swing.dt, G.swing.dx, G.swing.dy, G.swing.d, true, G.swing.mode); break;
       }
       if(b.hbp && b.t>=0.985 && !(G.swing && !G.swing.early)){
         G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
@@ -983,13 +1011,22 @@ function ballSprite(x,y,r,alpha=1){
 function drawPitchBall(b){
   const w = ballWorld(b, b.t);
   const p = proj(CAM_BAT, w[0], w[1], w[2]); if(!p) return;
-  const r = Math.max(1.8, p.s*0.037*1.25);
+  const r = Math.max(2.2, p.s*0.037*1.6);
   // ground shadow
   const sh = proj(CAM_BAT, w[0], 0, w[2]);
   if(sh){ ctx.fillStyle='rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.ellipse(sh.x, sh.y, r*1.1, r*0.35, 0, 0, 7); ctx.fill(); }
   // motion trail
   for(let i=5;i>=1;i--){ const q=ballWorld(b, b.t-i*0.025); const qp=proj(CAM_BAT,q[0],q[1],q[2]); if(!qp) continue; ctx.fillStyle=`rgba(255,255,255,${0.16-i*0.025})`; ctx.beginPath(); ctx.arc(qp.x,qp.y,Math.max(1.5,qp.s*0.037*1.2),0,7); ctx.fill(); }
+  ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(p.x,p.y,r+1.2,0,7); ctx.fill();
   ballSprite(p.x,p.y,r);
+}
+function drawPath(b, upto=1, alpha=0.8, dashed=false){
+  ctx.save(); ctx.globalAlpha=alpha; ctx.lineCap='round'; ctx.lineJoin='round';
+  if(dashed) ctx.setLineDash([7,6]);
+  ctx.beginPath(); let first=true;
+  for(let t=0;t<=upto+1e-6;t+=0.02){ const w=ballWorld(b,t); const q=proj(CAM_BAT,w[0],w[1],w[2]); if(!q) continue; if(first){ctx.moveTo(q.x,q.y); first=false;} else ctx.lineTo(q.x,q.y); }
+  ctx.strokeStyle='rgba(0,0,0,0.45)'; ctx.lineWidth=6; ctx.stroke();
+  ctx.strokeStyle=b.col; ctx.lineWidth=3.5; ctx.stroke(); ctx.restore();
 }
 function drawGuide(b){
   // shrinking ring that shows where the ball will cross the zone (easy/normal only)
@@ -1009,7 +1046,10 @@ function drawCursor(){
   const g=ctx.createRadialGradient(0,0,2,0,0,cs.rx); g.addColorStop(0,'rgba(255,240,120,0.45)'); g.addColorStop(1,'rgba(255,200,40,0.15)');
   ctx.fillStyle=g; ctx.strokeStyle='#ffe14d'; ctx.lineWidth=3;
   ctx.beginPath(); ctx.ellipse(0,0,cs.rx,cs.ry,0,0,7); ctx.fill(); ctx.stroke();
-  ctx.fillStyle='rgba(255,90,40,0.6)'; ctx.beginPath(); ctx.ellipse(0,0,cs.rx*0.34,cs.ry*0.38,0,0,7); ctx.fill();
+  ctx.fillStyle='rgba(255,90,40,0.6)'; ctx.beginPath(); ctx.ellipse(0,0,cs.rx*0.30,cs.ry*0.34,0,0,7); ctx.fill();
+  // 強振 area
+  ctx.setLineDash([4,4]); ctx.strokeStyle = G.powerFlash>0 ? '#ff3b1f' : 'rgba(255,120,40,0.9)'; ctx.lineWidth = G.powerFlash>0?4:2;
+  ctx.beginPath(); ctx.ellipse(0,0,cs.rx*POWER_CORE,cs.ry*POWER_CORE,0,0,7); ctx.stroke(); ctx.setLineDash([]);
   ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(-cs.rx-6,0); ctx.lineTo(cs.rx+6,0); ctx.moveTo(0,-cs.ry-6); ctx.lineTo(0,cs.ry+6); ctx.stroke();
   ctx.restore();
 }
@@ -1060,11 +1100,18 @@ function drawHUD(){
 function drawControls(){
   if(playerBatting()){
     const canSwing = !(G.phase==='pitch' && G.swing);
-    button(W-150, H-112, 132, 88, 'スイング', ()=>doSwing(), {col: canSwing?'#e8381f':'#a05a50', size:24});
-    ctx.save(); ctx.globalAlpha=0.85; panel(14,H-112,W-186,88,14); ctx.restore();
-    text('ここをなぞって', (14+W-172)/2, H-84, 13, '#fff');
-    text('カーソル移動', (14+W-172)/2, H-64, 13, '#fff');
-    text('（PC: マウス/矢印＋クリック/Space）', (14+W-172)/2, H-42, 9, '#ccd');
+    button(W-200, H-178, 188, 58, '強振', ()=>doSwing('power'), {col: canSwing?'#ff7a1a':'#a07050', size:22});
+    button(W-200, H-110, 188, 92, 'ミート', ()=>doSwing('meet'), {col: canSwing?'#e8381f':'#a05a50', size:28});
+    // touch pad: the pad maps directly onto the strike zone
+    ctx.save(); ctx.globalAlpha=0.62; panel(PAD.x,PAD.y,PAD.w,PAD.h,16); ctx.restore();
+    const zx0 = PAD.x + PAD.w*(0.5-0.5/1.35), zw = PAD.w/1.35, zy0 = PAD.y + PAD.h*(0.5-0.5/1.35), zh = PAD.h/1.35;
+    ctx.strokeStyle='rgba(255,255,255,0.35)'; ctx.lineWidth=1.5; ctx.strokeRect(zx0,zy0,zw,zh);
+    ctx.strokeStyle='rgba(255,255,255,0.15)'; ctx.lineWidth=1;
+    for(let i=1;i<3;i++){ ctx.beginPath(); ctx.moveTo(zx0+zw*i/3,zy0); ctx.lineTo(zx0+zw*i/3,zy0+zh); ctx.moveTo(zx0,zy0+zh*i/3); ctx.lineTo(zx0+zw,zy0+zh*i/3); ctx.stroke(); }
+    const cu = (G.cursor.x-ZC.x)/(ZC.hw*1.35), cvv = (G.cursor.y-ZC.y)/(ZC.hh*1.35);
+    const px = PAD.x+PAD.w*(cu+1)/2, py = PAD.y+PAD.h*(cvv+1)/2;
+    ctx.fillStyle='rgba(255,225,77,0.85)'; ctx.beginPath(); ctx.ellipse(px,py,14,10,0,0,7); ctx.fill();
+    text('ここに指を置いて動かす', PAD.x+PAD.w/2, PAD.y+PAD.h-11, 10, 'rgba(255,255,255,0.8)');
   } else {
     const ar = G.me.pitcher.arsenal; const bw = (W-28-8*(ar.length-1))/ar.length;
     ar.forEach((p,i)=> button(14+i*(bw+8), H-92, bw, 50, p, ()=>{ G.selPitch=p; }, {on:G.selPitch===p, col:'#2b4ea2', size: p.length>4?12:13}));
@@ -1078,13 +1125,13 @@ function drawAim(){
   ctx.setLineDash([5,5]); ctx.strokeStyle='rgba(255,255,255,0.5)'; ctx.lineWidth=1.5;
   ctx.strokeRect(ZC.x-ZC.hw*2.4, ZC.y-ZC.hh*1.6, ZC.hw*4.2, ZC.hh*3.2);
   ctx.setLineDash([]);
-  // break preview: curved arrow from release-ish toward zone center
-  const a = Math.sin(tNow*4)*0.5+0.5;
-  ctx.globalAlpha=0.55+0.45*a; ctx.strokeStyle=P.col; ctx.lineWidth=4; ctx.lineCap='round';
-  const sx=ZC.x-P.bx*ZC.hw*0.9, sy=ZC.y+P.by*ZC.hh*0.9-ZC.hh*0.9;
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(sx, ZC.y, ZC.x, ZC.y); ctx.stroke();
-  ctx.fillStyle=P.col; ctx.beginPath(); ctx.arc(ZC.x,ZC.y,5,0,7); ctx.fill();
   ctx.restore();
+  // break preview: the actual 3D path of this pitch thrown at the middle of the zone
+  if(!G.preview || G.preview.type!==G.selPitch){ G.preview = createPitch(G.selPitch, 0, 0, G.me.pitcher.maxSpd, 0); }
+  const a = Math.sin(tNow*4)*0.5+0.5;
+  drawPath(G.preview, 1, 0.45+0.45*a, true);
+  ctx.fillStyle=P.col; ctx.beginPath(); ctx.arc(G.preview.endPx.x,G.preview.endPx.y,5,0,7); ctx.fill();
+  text(G.selPitch, ZC.x+ZC.hw*1.9, ZC.y-ZC.hh*1.2, 13, P.col, 'center', '#000', 3);
   text('▼ ねらえ ▼', ZC.x, ZC.y-ZC.hh*1.6-14, 15, '#ffe14d', 'center', '#000', 4);
 }
 
@@ -1172,7 +1219,14 @@ function drawGame(){
   drawBatter(bTeam, G.batAnim);
   if(G.hbp && G.hbp.t<1.2){ const k=G.hbp.t; ballSprite(G.hbp.x - k*60, G.hbp.y - Math.sin(Math.min(1,k*1.6)*Math.PI)*40 + k*120, 9); }
   if(playerBatting()) drawCursor();
-  if(G.phase==='after' && G.ball){ ctx.strokeStyle=G.ball.col; ctx.lineWidth=2.5; ctx.beginPath(); ctx.arc(G.ball.endPx.x,G.ball.endPx.y,10,0,7); ctx.stroke(); }
+  if(G.phase==='after' && G.ball){ drawPath(G.ball, 1, 0.75); ctx.strokeStyle=G.ball.col; ctx.lineWidth=2.5; ctx.beginPath(); ctx.arc(G.ball.endPx.x,G.ball.endPx.y,10,0,7); ctx.stroke(); }
+  if(G.phase==='contact' && G.contact){ // impact burst
+    const c=G.contact, k=G.timer/0.2;
+    ctx.save(); ctx.translate(c.x,c.y); ctx.strokeStyle='#fff'; ctx.lineWidth=4; ctx.lineCap='round';
+    for(let i=0;i<12;i++){ const a=i*Math.PI/6; const r1=12+k*20, r2=30+k*50*(0.6+c.p); ctx.beginPath(); ctx.moveTo(Math.cos(a)*r1,Math.sin(a)*r1); ctx.lineTo(Math.cos(a)*r2,Math.sin(a)*r2); ctx.stroke(); }
+    ctx.restore(); ballSprite(c.x,c.y,11);
+    text(c.p>0.85?'カキーン！！':'カキッ！', c.x, c.y-56, c.p>0.85?34:26, '#fff', 'center', '#e8381f', 7);
+  }
   drawHUD();
   drawControls();
   drawParticles(); drawPopups(); drawBanner();
