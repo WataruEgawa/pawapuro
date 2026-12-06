@@ -73,18 +73,18 @@ function proj(c, x,y,z){
 }
 // batting camera: elevated, behind the catcher, long lens (TV style)
 const CAM_BAT = makeCam([0,2.05,-6.6], [0,0.8,18], 1320, 210, 0);
-(function calibrate(){ const p=proj(CAM_BAT,0,0.8,0.2); CAM_BAT.cy += 464-p.y; })();
+(function calibrate(){ const p=proj(CAM_BAT,0,0.75,0.2); CAM_BAT.cy += 464-p.y; })();
 // field camera: high above and behind home plate
 const FIELD_CAMS = [-1,0,1].map(b=>{ const c=makeCam([b*5,30,-18], [b*30,0,60], 400, 210, 0); const h=proj(c,0,0,0); c.cy += 700-h.y; c.key='field'+b; return c; });
 let CAM_FIELD = FIELD_CAMS[1];
 
 // strike zone (plate plane z=0.2): width ±0.216m, height 0.535..1.065m
-const ZONE = {z:0.2, hw:0.216, ymid:0.92, hh:0.30};
+const ZONE = {z:0.2, hw:0.216, ymid:0.75, hh:0.235};
 const ZC = (()=>{ const c=proj(CAM_BAT,0,ZONE.ymid,ZONE.z), r=proj(CAM_BAT,ZONE.hw,ZONE.ymid,ZONE.z), t=proj(CAM_BAT,0,ZONE.ymid+ZONE.hh,ZONE.z);
   return {x:c.x, y:c.y, hw:r.x-c.x, hh:c.y-t.y}; })();
 const zoneToPx = (zx,zy)=>({x:ZC.x+zx*ZC.hw, y:ZC.y+zy*ZC.hh});
 const zoneToWorld = (zx,zy)=>[zx*ZONE.hw, ZONE.ymid - zy*ZONE.hh, ZONE.z];
-const RELEASE = [-0.44, 1.88, 17.05];
+const RELEASE = [-0.34, 1.17, 17.30];
 const MOUND_W = [0, 0.25, 18.44];
 
 // ---------- audio ----------
@@ -424,7 +424,7 @@ function endGame(){
 
 // ---------- pitch flow ----------
 function beginPitch(){
-  G.pitchMeterStart=null; G.pitchPrecision=null; G.contact=null; G.swing=null; if(!G.practice) G.batAnim=0; G.field=null; G.cpuSwing=null; G.target=null; G.hbp=null;
+  G.pitchMeterStart=null; G.pitchPrecision=null; G.contact=null; G.visualAim=null; G.swing=null; if(!G.practice) G.batAnim=0; G.field=null; G.cpuSwing=null; G.target=null; G.hbp=null;
   if(playerBatting()){
     G.ball = cpuChoosePitch();
     G.phase='windup'; G.timer=0; G.pitchAnim=0;
@@ -620,6 +620,7 @@ function doSwing(mode='meet'){
     return;
   }
   G.batAnim = 0.001; G.practice=false;
+  G.visualAim=zoneToWorld((G.cursor.x-ZC.x)/ZC.hw,(G.cursor.y-ZC.y)/ZC.hh);
   const b = G.ball;
   const dt = (b.t - 1) * b.dur + 0.075;
   if(b.t < 0.25){ G.swing={early:true}; SFX.swish(); return; }
@@ -660,7 +661,7 @@ function update(dt){
     if(input.keys['ArrowDown']||input.keys['s']) G.cursor.y+=sp;
     clampCursor();
   }
-  if(G.batAnim>0) G.batAnim = Math.min(1, G.batAnim + dt*2.8);
+  if(G.batAnim>0) G.batAnim = Math.min(1, G.batAnim + dt*4.1);
   if(G.powerFlash>0) G.powerFlash -= dt;
   if(G.practice && G.batAnim>=1){ G.practiceT+=dt; if(G.practiceT>0.15){ G.batAnim=0; G.practice=false; } }
   // CPU batter takes practice swings while you aim
@@ -1228,11 +1229,11 @@ function drawGame(){
   if(playerBatting()) drawCursor();
   if(G.phase==='after' && G.ball){ drawPath(G.ball, 1, 0.75); ctx.strokeStyle=G.ball.col; ctx.lineWidth=2.5; ctx.beginPath(); ctx.arc(G.ball.endPx.x,G.ball.endPx.y,10,0,7); ctx.stroke(); }
   if(G.phase==='contact' && G.contact){ // impact burst
-    const c=G.contact, k=G.timer/0.2;
-    ctx.save(); ctx.translate(c.x,c.y); ctx.strokeStyle='#fff'; ctx.lineWidth=4; ctx.lineCap='round';
-    for(let i=0;i<12;i++){ const a=i*Math.PI/6; const r1=12+k*20, r2=30+k*50*(0.6+c.p); ctx.beginPath(); ctx.moveTo(Math.cos(a)*r1,Math.sin(a)*r1); ctx.lineTo(Math.cos(a)*r2,Math.sin(a)*r2); ctx.stroke(); }
+    const c=G.contact, k=G.timer/0.24;
+    ctx.save(); ctx.translate(c.x,c.y); ctx.strokeStyle='rgba(255,249,219,.8)'; ctx.lineWidth=2.5; ctx.lineCap='round';
+    for(let i=0;i<12;i++){ const a=i*Math.PI/6; const r1=8+k*10, r2=20+k*24*(0.6+c.p); ctx.beginPath(); ctx.moveTo(Math.cos(a)*r1,Math.sin(a)*r1); ctx.lineTo(Math.cos(a)*r2,Math.sin(a)*r2); ctx.stroke(); }
     ctx.restore(); ballSprite(c.x,c.y,11);
-    text(c.p>0.85?'カキーン！！':'カキッ！', c.x, c.y-56, c.p>0.85?34:26, '#fff', 'center', '#e8381f', 7);
+    if(k<.55)text(c.p>0.85?'ナイスバッティング！':'', W/2, c.y-67, 19, '#fff', 'center', '#17355c', 3);
   }
   drawHUD();
   drawControls();
@@ -1788,179 +1789,225 @@ function keyPose(frames,t){
   for(let i=1;i<frames.length;i++)if(t<=frames[i][0])return V3.mix(frames[i-1][1],frames[i][1],smooth((t-frames[i-1][0])/(frames[i][0]-frames[i-1][0])));
   return frames[frames.length-1][1].slice();
 }
-function meshRenderer(cam,low=false){
-  const faces=[];const light=V3.norm([-.5,.85,-.45]);
-  function face(v,col,n){
-    const center=v.reduce((a,p)=>V3.add(a,V3.mul(p,1/v.length)),[0,0,0]);
-    if(V3.dot(n,V3.sub(cam.pos,center))<-.001)return;
-    const q=v.map(p=>proj(cam,...p));if(q.some(p=>!p))return;
-    const depth=V3.dot(V3.sub(center,cam.pos),cam.F);
-    const lit=.64+.36*Math.max(0,V3.dot(n,light));
-    const c=parseInt(col.slice(1),16),rgb=[c>>16&255,c>>8&255,c&255].map(x=>Math.round(x*lit));
-    faces.push({q,depth,fill:'rgb('+rgb.join(',')+')'});
-  }
-  function surface(rows,col,center){
-    for(let i=0;i<rows.length-1;i++)for(let j=0;j<rows[i].length;j++){
-      const k=(j+1)%rows[i].length,v=[rows[i][j],rows[i+1][j],rows[i+1][k],rows[i][k]];
-      let n=V3.norm(V3.cross(V3.sub(v[1],v[0]),V3.sub(v[3],v[0])));
-      const mid=v.reduce((a,p)=>V3.add(a,V3.mul(p,.25)),[0,0,0]);
-      if(V3.dot(n,V3.sub(mid,center))<0)n=V3.mul(n,-1);
-      face(v,col,n);
-    }
-  }
-  function tube(a,b,r0,r1,col,N=10){
-    if(low)N=Math.min(N,6);
-    const axis=V3.norm(V3.sub(b,a)),u=V3.norm(V3.cross(axis,Math.abs(axis[1])>.9?[1,0,0]:[0,1,0])),v=V3.cross(axis,u);
-    const ring=(p,r)=>Array.from({length:N},(_,i)=>{const th=i*2*Math.PI/N;return V3.add(p,V3.add(V3.mul(u,r*Math.cos(th)),V3.mul(v,r*Math.sin(th))));});
-    const rows=[ring(a,.001),ring(a,r0),ring(b,r1),ring(b,.001)];
-    surface(rows,col,V3.mix(a,b,.5));
-  }
-  function oval(p,rad,col,yaw=0,N=12,M=8,lo=-Math.PI/2,hi=Math.PI/2){
-    if(low){N=Math.min(N,7);M=Math.min(M,4);}
-    const co=Math.cos(yaw),si=Math.sin(yaw);
-    const rows=Array.from({length:M+1},(_,i)=>{const ph=lerp(lo,hi,i/M);return Array.from({length:N},(_,j)=>{const th=j*2*Math.PI/N,x=rad[0]*Math.cos(ph)*Math.cos(th),z=rad[2]*Math.cos(ph)*Math.sin(th);return [p[0]+x*co-z*si,p[1]+rad[1]*Math.sin(ph),p[2]+x*si+z*co];});});
-    surface(rows,col,p);
-  }
-  function flush(){
-    faces.sort((a,b)=>b.depth-a.depth);
-    for(const f of faces){ctx.beginPath();f.q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle=f.fill;ctx.fill();ctx.strokeStyle=f.fill;ctx.lineWidth=.45;ctx.stroke();}
-  }
-  return {tube,oval,flush};
+
+/* Rounded two-head-tall baseball sprites. All anchors and bat angles use world space;
+   the artwork is rendered as smooth cel-shaded 2.5D shapes, not a polygon mesh. */
+const DOLL={headR:.292,bodyW:.184,bodyH:.218,ink:'#20304b'};
+function p3(cam,p){return proj(cam,...p);}
+function addY(p,y){return [p[0],p[1]+y,p[2]];}
+function sideOf(front){return [front[2],0,-front[0]];}
+function at3(p,axis,d){return V3.add(p,V3.mul(axis,d));}
+function depth3(cam,p){return V3.dot(V3.sub(p,cam.pos),cam.F);}
+function dollOval(x,y,rx,ry,col,rotation=0,ink=DOLL.ink,highlight=true){
+  if(rx<.1||ry<.1)return;
+  ctx.save();ctx.translate(x,y);ctx.rotate(rotation);
+  const g=ctx.createLinearGradient(-rx,-ry,rx*.6,ry);
+  g.addColorStop(0,highlight?shade(col,45):col);g.addColorStop(.42,col);g.addColorStop(1,shade(col,-33));
+  ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,Math.PI*2);ctx.fillStyle=g;ctx.fill();
+  if(ink){ctx.strokeStyle=ink;ctx.lineWidth=clamp(rx*.055,.65,2.5);ctx.stroke();}
+  ctx.restore();
 }
-function worldShadow(cam,x,z,r=.46){
-  const p=proj(cam,x,.015,z);if(!p)return;
-  ellipse(p.x,p.y,p.s*r,p.s*r*.22,'rgba(8,24,35,.23)');
+function dollPart(cam,p,rx,ry,col,rot=0,ink=DOLL.ink){
+  const q=p3(cam,p);if(q)dollOval(q.x,q.y,rx*q.s,ry*q.s,col,rot,ink);
+}
+function dollLimb(cam,points,widths,color,outline=DOLL.ink){
+  const pp=points.map(p=>p3(cam,p));if(pp.some(p=>!p))return;
+  ctx.save();ctx.lineJoin='round';ctx.lineCap='round';
+  for(let i=0;i<pp.length-1;i++){
+    const p=pp[i],q=pp[i+1],w=(p.s+q.s)*.5*widths[i];
+    ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=outline;ctx.lineWidth=w+clamp(w*.16,.8,2.7);ctx.stroke();
+  }
+  for(let i=0;i<pp.length-1;i++){
+    const p=pp[i],q=pp[i+1],w=(p.s+q.s)*.5*widths[i];
+    ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke();
+  }
+  ctx.restore();
+}
+function worldShadow(cam,x,z,r=.38){
+  const q=p3(cam,[x,.015,z]);if(q)ellipse(q.x,q.y,q.s*r,q.s*r*.19,'rgba(12,25,42,.24)');
+}
+function dollBat(cam,bat){
+  const p=bat.base,d=bat.dir,pts=[0,.24,.47,.84].map(n=>p3(cam,at3(p,d,n)));
+  if(pts.some(v=>!v))return;
+  const [a,b,c,e]=pts,dx=e.x-a.x,dy=e.y-a.y,len=Math.hypot(dx,dy);
+  if(len<1){dollOval(a.x,a.y,Math.max(2,a.s*.035),Math.max(2,a.s*.035),'#ba8650');return;}
+  const nx=-dy/len,ny=dx/len;
+  const rs=[a.s*.016,b.s*.018,c.s*.03,e.s*.035];
+  const edge=(q,i,sign)=>[q.x+nx*rs[i]*sign,q.y+ny*rs[i]*sign];
+  ctx.save();ctx.lineJoin='round';ctx.lineCap='round';
+  const g=ctx.createLinearGradient(a.x+nx*rs[0],a.y+ny*rs[0],a.x-nx*rs[0]*2,a.y-ny*rs[0]*2);
+  g.addColorStop(0,'#f9dba2');g.addColorStop(.48,'#dfaa65');g.addColorStop(1,'#b47b41');
+  ctx.beginPath();[...pts.map((q,i)=>edge(q,i,1)),...pts.map((q,i)=>edge(q,i,-1)).reverse()].forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));
+  ctx.closePath();ctx.fillStyle=g;ctx.fill();ctx.strokeStyle='#503b34';ctx.lineWidth=clamp(a.s*.009,.6,1.8);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle='#3e4051';ctx.lineWidth=Math.max(2,a.s*.033);ctx.stroke();
+  dollOval(a.x,a.y,Math.max(1.2,a.s*.023),Math.max(1.2,a.s*.023),'#333b4b',0,'#202b43');
+  dollOval(e.x,e.y,Math.max(1,e.s*.033),Math.max(1,e.s*.033),'#dcac72',0,'#77523c');
+  ctx.restore();
+}
+function dollHead(cam,team,pose,face,id){
+  const q=p3(cam,pose.head);if(!q)return;
+  const s=q.s,r=s*DOLL.headR;
+  const toward=V3.norm([cam.pos[0]-pose.head[0],0,cam.pos[2]-pose.head[2]]);
+  const f=V3.norm(pose.look||pose.faceDir),front=clamp(V3.dot(toward,f),-1,1),shift=clamp(V3.dot(cam.R,f),-1,1);
+  const skin=face.skin,hair=face.hair,col=team.c1,ink=DOLL.ink;
+  ctx.save();ctx.translate(q.x,q.y);
+  const O=(x,y,rx,ry,c,rot=0,o=ink)=>dollOval(x*r,y*r,rx*r,ry*r,c,rot,o);
+  O(-.94,.13,.16,.23,skin);O(.94,.13,.16,.23,skin);
+  O(0,.055,1,.91,skin);
+  if(front<-.18){
+    ctx.beginPath();ctx.moveTo(-.91*r,-.1*r);ctx.quadraticCurveTo(-.92*r,.59*r,-.47*r,.76*r);
+    ctx.quadraticCurveTo(0,.93*r,.55*r,.73*r);ctx.quadraticCurveTo(.95*r,.52*r,.94*r,-.14*r);
+    ctx.closePath();ctx.fillStyle=hair;ctx.fill();ctx.strokeStyle=ink;ctx.lineWidth=clamp(r*.035,.6,2.1);ctx.stroke();
+    O(0,.72,.22,.10,skin,0,null);
+  }else{
+    const fx=shift*.34;
+    const eyes=front>.28?[-.35,.35]:[shift>.0?.38:-.38];
+    for(const ex of eyes){
+      const xx=clamp(ex+fx,-.74,.74),blink=Math.sin(tNow*1.65+id*2.7)>.988;
+      if(blink){ctx.strokeStyle=ink;ctx.lineWidth=Math.max(.6,r*.052);ctx.lineCap='round';ctx.beginPath();ctx.moveTo((xx-.12)*r,.18*r);ctx.lineTo((xx+.12)*r,.18*r);ctx.stroke();}
+      else{
+        O(xx,.17,.187,.26,'#ffffff',0,ink);O(xx+shift*.045,.19,.116,.188,face.eye,0,null);
+        O(xx-.041+shift*.045,.09,.044,.063,'#ffffff',0,null);
+      }
+      ctx.beginPath();ctx.moveTo((xx-.16)*r,-.15*r);ctx.quadraticCurveTo(xx*r,-.20*r,(xx+.16)*r,-.13*r);
+      ctx.strokeStyle=hair;ctx.lineWidth=Math.max(.6,r*.045);ctx.stroke();
+    }
+    O(clamp(fx+.64,-.8,.8),.46,.14,.075,'#efa49a',0,null);
+    if(front>.28)O(clamp(fx-.64,-.8,.8),.46,.14,.075,'#efa49a',0,null);
+    const mx=fx*r;ctx.strokeStyle='#9a5552';ctx.lineWidth=Math.max(.7,r*.045);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(mx-.09*r,.56*r);ctx.quadraticCurveTo(mx,.65*r,mx+.11*r,.55*r);ctx.stroke();
+  }
+  // Cap is a single continuous rounded silhouette: crown joins the head, bill follows face yaw.
+  const g=ctx.createLinearGradient(-r,-r,r,.02*r);g.addColorStop(0,shade(col,57));g.addColorStop(.48,col);g.addColorStop(1,shade(col,-45));
+  ctx.beginPath();ctx.moveTo(-1.02*r,-.22*r);ctx.bezierCurveTo(-1.12*r,-1.23*r,1.12*r,-1.23*r,1.02*r,-.22*r);
+  ctx.quadraticCurveTo(.38*r,.035*r,-1.02*r,-.22*r);ctx.closePath();ctx.fillStyle=g;ctx.fill();ctx.strokeStyle=ink;ctx.lineWidth=clamp(r*.043,.75,2.6);ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.36)';ctx.lineWidth=clamp(r*.045,.7,2.4);ctx.beginPath();ctx.moveTo(-.62*r,-.70*r);ctx.quadraticCurveTo(-.35*r,-.95*r,.05*r,-.93*r);ctx.stroke();
+  if(front>-.2){
+    const bx=shift*.57;
+    O(bx,-.23,.52+.38*Math.max(0,front),.13,shade(col,-35),shift*.13);
+    if(front>.45&&r>11)emblem(team,shift*.10*r,-.58*r,.19*r);
+  }else{
+    O(0,-.19,.27,.105,shade(col,-35),0,ink);
+  }
+  ctx.restore();
 }
 function athlete(cam,team,pose,id=0,bat=null,glove=null){
-  const m=meshRenderer(cam,(proj(cam,...pose.hip)?.s||0)<45),c=team.c1,cloth=team.c2,skin=FACES[(id+(team.c1===TEAM_ME.c1?0:3))%9].skin;
+  const face=FACES[(id+(team.c1===TEAM_ME.c1?0:3))%9],col=team.c1,cloth=team.c2,ink=DOLL.ink;
   const {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir}=pose;
-  const y=pose.yaw||0;
-  const axis=V3.norm(side),front=V3.norm(faceDir);
-  const at=(p,v,k)=>V3.add(p,V3.mul(v,k));
+  const front=V3.norm(faceDir),axis=V3.norm(side);
+  const toward=V3.norm([cam.pos[0]-hip[0],0,cam.pos[2]-hip[2]]);
+  const bodyFacing=V3.dot(front,toward),sideShift=V3.dot(front,cam.R);
+  const items=[];
+  function put(p,draw,offset=0){items.push({d:depth3(cam,p)+offset,draw});}
   worldShadow(cam,hip[0],hip[2]);
   for(let i=0;i<2;i++){
-    const sign=i?1:-1,h=at(hip,axis,sign*.105);
-    m.tube(h,knees[i],.115,.09,cloth);m.oval(knees[i],[.09,.09,.09],cloth,0,8,5);
-    const ankle=V3.add(feet[i],[0,.12,0]);
-    m.tube(knees[i],ankle,.086,.06,cloth);
-    m.tube(V3.mix(knees[i],ankle,.78),ankle,.065,.06,c);
-    m.oval(at(V3.add(feet[i],[0,.06,0]),front,.05),[.12,.065,.075],'#202b42',y,10,5);
+    const sign=i?1:-1,h=at3(hip,axis,sign*.10),ankle=addY(feet[i],.065),shoe=at3(addY(feet[i],.06),front,.035);
+    put(V3.mix(h,ankle,.5),()=>{
+      dollLimb(cam,[h,knees[i],ankle],[.135,.115],cloth);
+      dollPart(cam,V3.mix(knees[i],ankle,.76),.076,.053,col);
+      const q=p3(cam,shoe);if(q){dollOval(q.x,q.y,q.s*(.083+.04*Math.abs(sideShift)),q.s*.061,'#29394f',sideShift*.16,ink);if(q.s>55)ellipse(q.x-q.s*.024,q.y-q.s*.023,q.s*.023,q.s*.008,'#dce7f4');}
+    },.04);
   }
-  const waist=V3.mix(hip,shoulder,.22);
-  m.oval(V3.mix(hip,shoulder,.48),[.19,.29,.13],cloth,y,14,10);
-  m.oval(waist,[.183,.047,.135],c,y,12,5);
-  m.tube(shoulder,V3.add(head,[0,-.13,0]),.065,.064,skin);
+  const torso=V3.mix(hip,shoulder,.44);
+  put(torso,()=>{
+    const q=p3(cam,torso),hq=p3(cam,hip),sq=p3(cam,shoulder);if(!q||!hq||!sq)return;
+    const w=q.s*(.155+.04*Math.abs(bodyFacing)),h=q.s*.208,rot=Math.atan2(sq.x-hq.x,hq.y-sq.y);
+    dollOval(q.x,q.y,w,h,cloth,rot,ink);
+    const belt=p3(cam,V3.mix(hip,shoulder,.05));if(belt)dollOval(belt.x,belt.y,w*.88,q.s*.035,col,rot,ink);
+    if(w>10){
+      ctx.save();ctx.translate(q.x,q.y);ctx.rotate(rot);
+      if(bodyFacing<-.30){text(String(id+1),0,0,Math.max(9,w*.76),col,'center',null,0,'900');}
+      else{ctx.strokeStyle=col;ctx.lineWidth=Math.max(.7,w*.10);ctx.beginPath();ctx.moveTo(0,-h*.69);ctx.lineTo(0,h*.54);ctx.stroke();if(bodyFacing>.4)emblem(team,-w*.45,-h*.18,w*.27);}
+      ctx.restore();
+    }
+  });
   for(let i=0;i<2;i++){
-    const sign=i?1:-1,sh=at(shoulder,axis,sign*.19);
-    const mid=V3.mix(sh,elbows[i],.5);
-    m.oval(sh,[.105,.1,.1],c,y,10,6);
-    m.tube(sh,mid,.09,.077,c);
-    m.tube(mid,elbows[i],.073,.063,skin);
-    m.oval(elbows[i],[.065,.065,.065],skin,0,8,5);
-    m.tube(elbows[i],hands[i],.06,.043,skin);
-    m.oval(hands[i],[.058,.055,.065],bat?'#f0f2f7':skin,y,10,6);
+    const sign=i?1:-1,sh=at3(shoulder,axis,sign*.135),el=elbows[i],hand=hands[i];
+    put(V3.mix(sh,el,.5),()=>{
+      dollLimb(cam,[sh,el],[.14],col);dollLimb(cam,[el,hand],[.095],face.skin);
+      dollPart(cam,sh,.079,.080,col);
+    },.015);
+    put(hand,()=>{
+      if(glove&&Math.hypot(...V3.sub(hand,glove))<.09){
+        const q=p3(cam,hand);if(q){dollOval(q.x,q.y,q.s*.115,q.s*.094,'#a66a3f',-.2,ink);ellipse(q.x-q.s*.02,q.y-q.s*.012,q.s*.051,q.s*.04,'#744830');}
+      }else dollPart(cam,hand,.064,.063,bat?'#f6f8ff':face.skin);
+    },-.026);
   }
-  m.oval(head,[.155,.18,.145],skin,y,16,10);
-  const hair=at(head,front,-.058);
-  m.oval(V3.add(hair,[0,.045,0]),[.155,.148,.12],'#34313b',y,12,7);
-  const cap=V3.add(head,[0,.075,0]);
-  m.oval(cap,[.173,.145,.162],c,y,16,8,-.16,Math.PI/2);
-  m.oval(at(V3.add(cap,[0,-.004,0]),front,.115),[.112,.022,.156],c,y,14,6);
-  const nose=at(V3.add(head,[0,-.018,0]),front,.142);
-  m.oval(nose,[.034,.039,.035],skin,y,8,5);
-  for(const sign of [-1,1]){
-    const eye=at(at(V3.add(head,[0,.012,0]),front,.132),axis,sign*.055);
-    m.oval(eye,[.018,.023,.019],'#273349',y,8,5);
-    m.oval(at(V3.add(head,[0,-.025,0]),axis,sign*.147),[.028,.045,.036],skin,y,8,5);
-  }
-  if(glove)m.oval(glove,[.135,.115,.095],'#98603b',y,12,7);
-  if(bat){
-    const {base,dir}=bat;
-    m.tube(base,V3.add(base,V3.mul(dir,.27)),.017,.018,'#393c45',12);
-    m.tube(V3.add(base,V3.mul(dir,.27)),V3.add(base,V3.mul(dir,.58)),.018,.033,'#c5a478',12);
-    m.tube(V3.add(base,V3.mul(dir,.58)),V3.add(base,V3.mul(dir,.84)),.033,.034,'#e5c38f',12);
-    m.oval(V3.add(base,V3.mul(dir,.84)),[.034,.034,.034],'#e5c38f',0,10,6);
-    m.oval(base,[.027,.027,.027],'#373b45',0,10,5);
-  }
-  m.flush();
+  if(bat)put(at3(bat.base,bat.dir,.40),()=>dollBat(cam,bat),.01);
+  put(head,()=>dollHead(cam,team,pose,face,id),-.025);
+  items.sort((a,b)=>b.d-a.d);items.forEach(x=>x.draw());
+}
+function bendElbow(shoulder,hand,bias=[0,-1,0]){
+  const delta=V3.sub(hand,shoulder),length=Math.hypot(...delta);
+  const n=V3.norm(delta),perp=V3.sub(bias,V3.mul(n,V3.dot(bias,n)));
+  const bend=V3.mul(V3.norm(perp),clamp(.15-length*.15,.035,.14));
+  return V3.add(V3.mix(shoulder,hand,.49),bend);
 }
 function batterRig(u,aim,team,poseContact=false){
-  // Right-handed hitter stands on third-base side, left foot towards pitcher.
-  // Barrel begins behind the rear shoulder (negative Z) and rotates through the plate
-  // on a mostly horizontal X/Z arc before wrapping across the lead shoulder.
-  const load=smooth(u/.21),rotate=smooth((u-.20)/.38),follow=smooth((u-.56)/.44);
-  const hip=[-.80+rotate*.055,.85-load*.055+rotate*.035,-.02+rotate*.095];
-  const yaw=lerp(0,-1.65,rotate),side=[Math.sin(yaw),0,Math.cos(yaw)],faceDir=[Math.cos(yaw),0,-Math.sin(yaw)];
-  const shoulder=[hip[0]-.035+rotate*.08,hip[1]+.45,hip[2]-.035+rotate*.09];
-  const head=[shoulder[0]+.04,shoulder[1]+.25,shoulder[2]+.02];
-  const feet=[[-.82,0,-.36],[-.82,0,.31+rotate*.12]];
-  const knees=[[-.75,.40,-.29+rotate*.07],[-.73,.43,.23+rotate*.09]];
-  const contactDir=V3.norm([1,-.08,.10]),contactGrip=V3.sub(aim,V3.mul(contactDir,.69));
-  let grip=keyPose([[0,[-.62,1.35,-.28]],[.2,[-.64,1.31,-.36]],[.48,contactGrip],[.68,[-.57,aim[1]+.13,.42]],[1,[-.90,1.47,.40]]],u);
-  let angle=keyPose([[0,[-1.0,1.12]],[.2,[-1.42,.67]],[.48,[Math.atan2(contactDir[2],contactDir[0]),Math.asin(contactDir[1])]],[.68,[1.12,.12]],[1,[2.7,.55]]],u);
-  // angle is azimuth from plateward +X toward pitcher +Z, plus elevation.
-  let dir=V3.norm([Math.cos(angle[0])*Math.cos(angle[1]),Math.sin(angle[1]),Math.sin(angle[0])*Math.cos(angle[1])]);
-  if(poseContact){
-    // Solve the grip so the fixed-length sweet spot, not an extending bat, meets the ball.
-    const ball=aim;
-    dir=contactDir;
-    grip=contactGrip;
-  }
-  const hands=[V3.add(grip,V3.mul(dir,.05)),V3.add(grip,V3.mul(dir,.14))];
-  const elbows=[[-.96+rotate*.19,1.13-load*.03,-.23+rotate*.13],[-.52+rotate*.05,1.14-load*.08,.14+rotate*.07]];
-  if(poseContact){
-    elbows[0]=V3.mix(V3.add(shoulder,V3.mul(side,-.19)),hands[0],.5);elbows[0][0]-=.12;elbows[0][1]-=.10;
-    elbows[1]=V3.mix(V3.add(shoulder,V3.mul(side,.19)),hands[1],.5);elbows[1][1]-=.12;
-  }
-  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir,yaw:yaw-Math.PI/2,bat:{base:V3.sub(grip,V3.mul(dir,.025)),dir}};
+  u=clamp(u,0,1);
+  const step=smooth((u-.10)/.27),turn=smooth((u-.19)/.49);
+  const crouch=Math.sin(Math.PI*clamp(u/.64,0,1))*.025;
+  const hip=[-.75+.045*turn,.31-crouch,-.025+.055*step];
+  const yaw=-1.38*turn,front=[Math.cos(yaw),0,-Math.sin(yaw)],side=sideOf(front);
+  const shoulder=V3.add(hip,[.018,.29,.015+turn*.035]);
+  const head=V3.add(shoulder,[-.005,.305,.018]);
+  const feet=[[-.78,0,-.22],[-.76,0,.22+.11*step]];
+  const knees=[[-.73,.16,-.18],[-.71,.16,.16+.09*step]];
+  // The hands stay on one handle. Sweep around the torso in the horizontal
+  // plane: behind the rear shoulder -> across home plate -> over lead shoulder.
+  const contactDir=V3.norm([1,-.055,.09]),contactGrip=V3.sub(aim,V3.mul(contactDir,.70));
+  const grip=keyPose([[0,[-.65,.69,-.20]],[.18,[-.69,.70,-.26]],[.48,contactGrip],[.72,[-.58,.79,.26]],[1,[-.78,.89,.25]]],u);
+  const angle=keyPose([[0,[-1.23,1.02]],[.18,[-1.47,.76]],[.48,[Math.atan2(contactDir[2],contactDir[0]),Math.asin(contactDir[1])]],[.72,[1.25,.23]],[1,[2.65,.58]]],u);
+  const dir=V3.norm([Math.cos(angle[0])*Math.cos(angle[1]),Math.sin(angle[1]),Math.sin(angle[0])*Math.cos(angle[1])]);
+  const base=at3(grip,dir,-.025);
+  const hands=[at3(base,dir,.065),at3(base,dir,.15)];
+  const elbows=hands.map((hand,i)=>bendElbow(at3(shoulder,side,i?.135:-.135),hand,[-.8,-1,i?1:-1]));
+  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:front,look:V3.norm([.45,0,1]),bat:{base,dir}};
 }
 drawBatter=function(team,t){
   let u=t>0?clamp(t,0,1):0;
-  if(G.phase==='contact')u=.48+smooth(G.timer/.24)*.48;
-  const contact=G.phase==='contact'&&G.timer<.025;
-  const aim=G.contact&&G.phase==='contact'?G.contact.world:zoneToWorld((G.cursor.x-ZC.x)/ZC.hw,(G.cursor.y-ZC.y)/ZC.hh);
-  const p=batterRig(u,aim,team,contact);
+  if(G.phase==='contact')u=.48+smooth(G.timer/.24)*.52;
+  const aim=G.contact&&G.phase==='contact'?G.contact.world:G.visualAim||zoneToWorld((G.cursor.x-ZC.x)/ZC.hw,(G.cursor.y-ZC.y)/ZC.hh);
+  const p=batterRig(u,aim,team);
   athlete(CAM_BAT,team,p,team.idx,p.bat);
 };
 function pitcherRig(a){
-  const stride=smooth((a-.36)/.46),lift=Math.sin(Math.PI*clamp(a/.66,0,1))*.55,finish=smooth((a-.80)/.20);
-  const hip=[-.04,.86+lift*.12,18.34-stride*.62],shoulder=[-.035+stride*.04,1.36-finish*.15,hip[2]-stride*.16];
-  const head=V3.add(shoulder,[0,.25,-finish*.10]);
-  const feet=[[-.16,0,18.46],[.17,lift,18.33-stride*1.10]];
-  const knees=[[-.16,.43,18.38],[.16,.46+lift*.65,18.30-stride*.95]];
-  const hand=keyPose([[0,[-.08,1.20,18.10]],[.28,[-.24,1.28,18.32]],[.51,[-.58,1.55,18.57]],[.71,[-.42,1.94,18.16]],[.9,RELEASE],[1,[.25,1.02,16.80]]],a);
-  const elbow=keyPose([[0,[-.25,1.18,18.22]],[.50,[-.42,1.40,18.48]],[.75,[-.40,1.60,17.95]],[.9,[-.32,1.55,17.43]],[1,[-.10,1.14,17.05]]],a);
-  const glove=[.22,1.20-finish*.15,18.04-stride*.45];
-  return {hip,shoulder,head,feet,knees,elbows:[elbow,[.29,1.12,18.17-stride*.40]],hands:[hand,glove],side:[1,0,0],faceDir:[0,0,-1],yaw:0,glove};
+  const lift=Math.sin(Math.PI*clamp(a/.65,0,1))*.24,stride=smooth((a-.37)/.49),finish=smooth((a-.9)/.1);
+  const hip=[-.025,.32+lift*.13,18.35-stride*.51],shoulder=V3.add(hip,[.02,.29-finish*.035,-stride*.075]);
+  const head=V3.add(shoulder,[0,.31,-finish*.025]),front=[0,0,-1],side=[-1,0,0];
+  const feet=[[-.13,0,18.42],[.12,lift,18.29-stride*.73]];
+  const knees=[[-.12,.17,18.37],[.12,.17+lift*.60,18.30-stride*.57]];
+  const hand=keyPose([[0,[-.07,.64,18.13]],[.28,[-.24,.69,18.27]],[.52,[-.35,.84,18.31]],[.74,[-.34,1.18,17.80]],[.9,RELEASE],[1,[.15,.46,17.05]]],a);
+  const glove=keyPose([[0,[.04,.65,18.10]],[.35,[.20,.76,18.19]],[.72,[.21,.62,17.81]],[1,[.17,.48,17.69]]],a);
+  const hands=[glove,hand],elbows=hands.map((h,i)=>bendElbow(at3(shoulder,side,i?.135:-.135),h,[i?-1:1,-.65,.2]));
+  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:front,look:front,glove};
 }
 drawPitcher=function(team,anim){
   const a=clamp(anim,0,1),p=pitcherRig(a);
   athlete(CAM_BAT,team,p,8,null,p.glove);
-  if(a<.9){const q=proj(CAM_BAT,...p.hands[0]);if(q)ballSprite(q.x,q.y,Math.max(1.4,q.s*.037));}
+  if(a<.9){const q=p3(CAM_BAT,p.hands[1]);if(q)ballSprite(q.x,q.y,Math.max(1.4,q.s*.037));}
 };
 function runRig(x,z,dx,dz,run,phase){
-  const forward=V3.norm([dx,0,dz]),side=[-forward[2],0,forward[0]],yaw=Math.atan2(side[2],side[0]),stride=Math.sin(phase)*run;
-  const hip=[x,.86+Math.abs(stride)*.045,z],shoulder=V3.add(hip,[forward[0]*run*.11,.45,forward[2]*run*.11]),head=V3.add(shoulder,[0,.25,0]);
+  const forward=V3.norm([dx,0,dz]),side=sideOf(forward),stride=Math.sin(phase)*run;
+  const hip=[x,.31+Math.abs(stride)*.026,z],shoulder=V3.add(hip,[forward[0]*run*.075,.29,forward[2]*run*.075]),head=V3.add(shoulder,[0,.305,0]);
   const feet=[],knees=[],elbows=[],hands=[];
   for(const sign of [-1,1]){
-    const at=(p,s,f,h)=>V3.add(p,V3.add(V3.mul(side,s),V3.add(V3.mul(forward,f),[0,h,0])));
-    const p=sign*stride;
-    feet.push(at([x,0,z],sign*.11,p*.30,Math.max(0,-p)*.13));
-    knees.push(at([x,.43,z],sign*.12,p*.19,Math.max(0,p)*.14));
-    elbows.push(at(shoulder,sign*.24,-p*.18,-.20));
-    hands.push(at(shoulder,sign*.20,p*.24+.12,-.27+Math.abs(p)*.08));
+    const at=(p,s,f,h)=>V3.add(p,V3.add(V3.mul(side,s),V3.add(V3.mul(forward,f),[0,h,0]))),n=sign*stride;
+    feet.push(at([x,0,z],sign*.10,n*.17,Math.max(0,-n)*.075));
+    knees.push(at([x,.15,z],sign*.105,n*.10,Math.max(0,n)*.075));
+    elbows.push(at(shoulder,sign*.17,-n*.10,-.12));
+    hands.push(at(shoulder,sign*.17,n*.13+.07,-.14+Math.abs(n)*.04));
   }
-  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:forward,yaw};
+  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:forward,look:forward};
 }
 chibiAt=function(cam,wx,wz,team,opt={},height=1.7){
-  const p=runRig(wx,wz,opt.dx??0,opt.dz??-1,opt.run??0,tNow*17+(opt.id||0));
-  athlete(cam,team,p,opt.id||0,null,opt.glove?p.hands[0]:null);
+  const pose=runRig(wx,wz,opt.dx??0,opt.dz??-1,opt.run??0,tNow*15+(opt.id||0));
+  athlete(cam,team,pose,opt.id||0,null,opt.glove?pose.hands[0]:null);
 };
 function launchTrajectory(o){
   const dir=clamp(o.dir,-.995,.995)*Math.PI/4;
   let angle=clamp(12+(o.launch||0)*53,-12,63)*Math.PI/180;
   const speed=clamp(16+o.power*35,14,57);
-  let x=0,y=.95,z=.2,vx=Math.sin(dir)*speed*Math.cos(angle),vy=speed*Math.sin(angle),vz=Math.cos(dir)*speed*Math.cos(angle);
+  let x=G.contact?.world?.[0]??0,y=G.contact?.world?.[1]??.75,z=G.contact?.world?.[2]??.2,vx=Math.sin(dir)*speed*Math.cos(angle),vy=speed*Math.sin(angle),vz=Math.cos(dir)*speed*Math.cos(angle);
   let time=0, bounced=false, hr=false, wallHit=false;
   const path=[[x,y,z]], step=1/60;
   for(let i=0;i<360;i++){
