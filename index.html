@@ -84,7 +84,7 @@ const ZC = (()=>{ const c=proj(CAM_BAT,0,ZONE.ymid,ZONE.z), r=proj(CAM_BAT,ZONE.
   return {x:c.x, y:c.y, hw:r.x-c.x, hh:c.y-t.y}; })();
 const zoneToPx = (zx,zy)=>({x:ZC.x+zx*ZC.hw, y:ZC.y+zy*ZC.hh});
 const zoneToWorld = (zx,zy)=>[zx*ZONE.hw, ZONE.ymid - zy*ZONE.hh, ZONE.z];
-const RELEASE = [-0.34, 1.17, 17.30];
+const RELEASE = [-0.30, 1.02, 17.54];
 const MOUND_W = [0, 0.25, 18.44];
 
 // ---------- audio ----------
@@ -1854,7 +1854,7 @@ function dollHead(cam,team,pose,face,id){
   const O=(x,y,rx,ry,c,rot=0,o=ink)=>dollOval(x*r,y*r,rx*r,ry*r,c,rot,o);
   O(-.94,.13,.16,.23,skin);O(.94,.13,.16,.23,skin);
   O(0,.055,1,.91,skin);
-  if(front<-.18){
+  if(front<-.32){
     ctx.beginPath();ctx.moveTo(-.91*r,-.1*r);ctx.quadraticCurveTo(-.92*r,.59*r,-.47*r,.76*r);
     ctx.quadraticCurveTo(0,.93*r,.55*r,.73*r);ctx.quadraticCurveTo(.95*r,.52*r,.94*r,-.14*r);
     ctx.closePath();ctx.fillStyle=hair;ctx.fill();ctx.strokeStyle=ink;ctx.lineWidth=clamp(r*.035,.6,2.1);ctx.stroke();
@@ -1881,7 +1881,7 @@ function dollHead(cam,team,pose,face,id){
   ctx.beginPath();ctx.moveTo(-1.02*r,-.22*r);ctx.bezierCurveTo(-1.12*r,-1.23*r,1.12*r,-1.23*r,1.02*r,-.22*r);
   ctx.quadraticCurveTo(.38*r,.035*r,-1.02*r,-.22*r);ctx.closePath();ctx.fillStyle=g;ctx.fill();ctx.strokeStyle=ink;ctx.lineWidth=clamp(r*.043,.75,2.6);ctx.stroke();
   ctx.strokeStyle='rgba(255,255,255,.36)';ctx.lineWidth=clamp(r*.045,.7,2.4);ctx.beginPath();ctx.moveTo(-.62*r,-.70*r);ctx.quadraticCurveTo(-.35*r,-.95*r,.05*r,-.93*r);ctx.stroke();
-  if(front>-.2){
+  if(front>-.32){
     const bx=shift*.57;
     O(bx,-.23,.52+.38*Math.max(0,front),.13,shade(col,-35),shift*.13);
     if(front>.45&&r>11)emblem(team,shift*.10*r,-.58*r,.19*r);
@@ -1946,10 +1946,10 @@ function batterRig(u,aim,team,poseContact=false){
   u=clamp(u,0,1);
   const step=smooth((u-.10)/.27),turn=smooth((u-.19)/.49);
   const crouch=Math.sin(Math.PI*clamp(u/.64,0,1))*.025;
-  const hip=[-.75+.045*turn,.31-crouch,-.025+.055*step];
+  const hip=[-.72+.045*turn,.31-crouch,-.025+.055*step];
   const yaw=-1.38*turn,front=[Math.cos(yaw),0,-Math.sin(yaw)],side=sideOf(front);
   const shoulder=V3.add(hip,[.018,.29,.015+turn*.035]);
-  const head=V3.add(shoulder,[-.005,.305,.018]);
+  const head=V3.add(shoulder,[-.005,.275,.018]);
   const feet=[[-.78,0,-.22],[-.76,0,.22+.11*step]];
   const knees=[[-.73,.16,-.18],[-.71,.16,.16+.09*step]];
   // The hands stay on one handle. Sweep around the torso in the horizontal
@@ -1961,7 +1961,7 @@ function batterRig(u,aim,team,poseContact=false){
   const base=at3(grip,dir,-.025);
   const hands=[at3(base,dir,.065),at3(base,dir,.15)];
   const elbows=hands.map((hand,i)=>bendElbow(at3(shoulder,side,i?.135:-.135),hand,[-.8,-1,i?1:-1]));
-  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:front,look:V3.norm([.45,0,1]),bat:{base,dir}};
+  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:front,look:V3.norm([.93,0,.36]),bat:{base,dir}};
 }
 drawBatter=function(team,t){
   let u=t>0?clamp(t,0,1):0;
@@ -1973,10 +1973,10 @@ drawBatter=function(team,t){
 function pitcherRig(a){
   const lift=Math.sin(Math.PI*clamp(a/.65,0,1))*.24,stride=smooth((a-.37)/.49),finish=smooth((a-.9)/.1);
   const hip=[-.025,.32+lift*.13,18.35-stride*.51],shoulder=V3.add(hip,[.02,.29-finish*.035,-stride*.075]);
-  const head=V3.add(shoulder,[0,.31,-finish*.025]),front=[0,0,-1],side=[-1,0,0];
+  const head=V3.add(shoulder,[0,.28,-finish*.025]),front=[0,0,-1],side=[-1,0,0];
   const feet=[[-.13,0,18.42],[.12,lift,18.29-stride*.73]];
   const knees=[[-.12,.17,18.37],[.12,.17+lift*.60,18.30-stride*.57]];
-  const hand=keyPose([[0,[-.07,.64,18.13]],[.28,[-.24,.69,18.27]],[.52,[-.35,.84,18.31]],[.74,[-.34,1.18,17.80]],[.9,RELEASE],[1,[.15,.46,17.05]]],a);
+  const hand=keyPose([[0,[-.07,.64,18.13]],[.28,[-.24,.69,18.27]],[.52,[-.35,.84,18.31]],[.74,[-.34,1.02,17.80]],[.9,RELEASE],[1,[.15,.46,17.05]]],a);
   const glove=keyPose([[0,[.04,.65,18.10]],[.35,[.20,.76,18.19]],[.72,[.21,.62,17.81]],[1,[.17,.48,17.69]]],a);
   const hands=[glove,hand],elbows=hands.map((h,i)=>bendElbow(at3(shoulder,side,i?.135:-.135),h,[i?-1:1,-.65,.2]));
   return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:front,look:front,glove};
@@ -1988,7 +1988,7 @@ drawPitcher=function(team,anim){
 };
 function runRig(x,z,dx,dz,run,phase){
   const forward=V3.norm([dx,0,dz]),side=sideOf(forward),stride=Math.sin(phase)*run;
-  const hip=[x,.31+Math.abs(stride)*.026,z],shoulder=V3.add(hip,[forward[0]*run*.075,.29,forward[2]*run*.075]),head=V3.add(shoulder,[0,.305,0]);
+  const hip=[x,.31+Math.abs(stride)*.026,z],shoulder=V3.add(hip,[forward[0]*run*.075,.29,forward[2]*run*.075]),head=V3.add(shoulder,[0,.275,0]);
   const feet=[],knees=[],elbows=[],hands=[];
   for(const sign of [-1,1]){
     const at=(p,s,f,h)=>V3.add(p,V3.add(V3.mul(side,s),V3.add(V3.mul(forward,f),[0,h,0]))),n=sign*stride;
@@ -2101,8 +2101,17 @@ drawField=function(){
   ctx.restore();
 };
 // On small screens keep batters and contact inside the central broadcast viewport.
-const prevGameDraw=drawGame;
-drawGame=function(){prevGameDraw();};
+// Match menu portraits to the in-game illustration.
+chibi=function(x,y,s,team,opt={}){
+  const scale=70*s/1.20,cam=makeCam([0,.6,-12],[0,.6,0],scale*12,x,y-.6*scale);
+  const pose=runRig(0,0,0,opt.face==='back'?1:-1,0,0);
+  if(opt.arm!==undefined){
+    const i=1,sh=at3(pose.shoulder,pose.side,.135);
+    pose.hands[i]=V3.add(sh,[Math.cos(opt.arm)*.26,-Math.sin(opt.arm)*.25,-.035]);
+    pose.elbows[i]=bendElbow(sh,pose.hands[i],[0,-1,0]);
+  }
+  athlete(cam,team,pose,opt.id??team.idx??0,null,null);
+};
 
 requestAnimationFrame(loop);
 // prerender scenery so the first hit doesn't stutter
