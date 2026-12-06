@@ -72,19 +72,19 @@ function proj(c, x,y,z){
   return {x:c.cx+c.f*xx/zz, y:c.cy-c.f*yy/zz, s:c.f/zz};
 }
 // batting camera: elevated, behind the catcher, long lens (TV style)
-const CAM_BAT = makeCam([0,2.0,-8], [0,0.4,18], 2074, 210, 0);
-(function calibrate(){ const p=proj(CAM_BAT,0,0.8,0.2); CAM_BAT.cy += 486-p.y; })();
+const CAM_BAT = makeCam([0,2.05,-6.6], [0,0.8,18], 1320, 210, 0);
+(function calibrate(){ const p=proj(CAM_BAT,0,0.8,0.2); CAM_BAT.cy += 464-p.y; })();
 // field camera: high above and behind home plate
 const FIELD_CAMS = [-1,0,1].map(b=>{ const c=makeCam([b*5,30,-18], [b*30,0,60], 400, 210, 0); const h=proj(c,0,0,0); c.cy += 700-h.y; c.key='field'+b; return c; });
 let CAM_FIELD = FIELD_CAMS[1];
 
 // strike zone (plate plane z=0.2): width ±0.216m, height 0.535..1.065m
-const ZONE = {z:0.2, hw:0.216, ymid:0.8, hh:0.265};
+const ZONE = {z:0.2, hw:0.216, ymid:0.92, hh:0.30};
 const ZC = (()=>{ const c=proj(CAM_BAT,0,ZONE.ymid,ZONE.z), r=proj(CAM_BAT,ZONE.hw,ZONE.ymid,ZONE.z), t=proj(CAM_BAT,0,ZONE.ymid+ZONE.hh,ZONE.z);
   return {x:c.x, y:c.y, hw:r.x-c.x, hh:c.y-t.y}; })();
 const zoneToPx = (zx,zy)=>({x:ZC.x+zx*ZC.hw, y:ZC.y+zy*ZC.hh});
 const zoneToWorld = (zx,zy)=>[zx*ZONE.hw, ZONE.ymid - zy*ZONE.hh, ZONE.z];
-const RELEASE = [-0.42, 1.78, 17.0];
+const RELEASE = [-0.44, 1.88, 17.05];
 const MOUND_W = [0, 0.25, 18.44];
 
 // ---------- audio ----------
@@ -275,7 +275,7 @@ function createPitch(type, tx, ty, speedKmh, wobble, brkMul=1){
   const zx = tx + gauss()*wobble, zy = ty + gauss()*wobble;
   const end = zoneToWorld(zx, zy);
   const brk = [P.bx*ZONE.hw*brkMul, -P.by*ZONE.hh*brkMul, 0];
-  const dur = 72/spd * (G && G.D ? G.D.slow : 1);
+  const dur = (RELEASE[2]-ZONE.z)/(spd/3.6) * (G && G.D ? G.D.slow : 1);
   const endPx = proj(CAM_BAT, end[0], end[1], end[2]);
   return { type, spd, zx, zy, end, endPx, brk, dur, t:0, col:P.col, exp:P.exp, hump:P.hump*brkMul,
     inZone: Math.abs(zx)<=1.1 && Math.abs(zy)<=1.1,
@@ -424,7 +424,7 @@ function endGame(){
 
 // ---------- pitch flow ----------
 function beginPitch(){
-  G.pitchMeterStart=null; G.pitchPrecision=null; G.swing=null; if(!G.practice) G.batAnim=0; G.field=null; G.cpuSwing=null; G.target=null; G.hbp=null;
+  G.pitchMeterStart=null; G.pitchPrecision=null; G.contact=null; G.swing=null; if(!G.practice) G.batAnim=0; G.field=null; G.cpuSwing=null; G.target=null; G.hbp=null;
   if(playerBatting()){
     G.ball = cpuChoosePitch();
     G.phase='windup'; G.timer=0; G.pitchAnim=0;
@@ -501,14 +501,15 @@ function resolveContact(dt, dx, dy, d, isPlayer, mode='meet'){
   const q = clamp(Math.pow(1-d, 0.5) * tq, 0, 1);
   if(q < 0.08 && Math.random()<0.6){ foul(); return; }
   const a = clamp(-dy*0.85 + (mode==='power'?0.20:0.06) + rnd(-0.08,0.08), -1.2, 1.2);
-  const dir = clamp(dt/win, -1, 1)*0.92 + rnd(-0.07,0.07);
+  const dir = clamp(dt/win, -1, 1)*1.16 + rnd(-0.055,0.055);
+  if(Math.abs(dir)>1){foul();timingCall(dt);return;}
   const o = decideOutcome(q, a, dir, curBatter().power, mode);
   SFX.bat(o.power); vib(o.power>0.8?[30,20,50]:30);
   if(isPlayer && ad < win*0.25 && d < 0.45) popups.push({text:'ジャスト！', x:ZC.x, y:ZC.y+ZC.hh+34, t:0, life:0.7, size:22, col:'#ffe14d', stroke:'#e8381f'});
   // hit-stop: freeze on the moment of contact, then cut to the field
-  G.contact = {x:G.ball.endPx.x, y:G.ball.endPx.y, p:o.power};
-  G.pendingField = makeFieldPlay(o);
-  G.phase='contact'; G.timer=0;
+  G.contact = {x:G.ball.endPx.x, y:G.ball.endPx.y, p:o.power, world:G.ball.end.slice()};
+  o.launch=a; G.pendingField = makeFieldPlay(o);
+  G.batAnim=.48; G.phase='contact'; G.timer=0;
 }
 
 // ---------- field play (3D) ----------
@@ -612,7 +613,7 @@ function cursorSize(){ const m = curBatter().meet; return {rx: 30+m*18, ry: 22+m
 const POWER_CORE = 0.6;   // 強振 hits only with the inner part of the cursor
 function doSwing(mode='meet'){
   if(!G || scene!=='game' || !playerBatting()) return;
-  const live = G.phase==='pitch' && G.ball && !G.swing && G.ball.t<1.05;
+  const live = G.phase==='pitch' && G.ball && !G.swing && G.ball.t<1.16;
   if(!live){
     // practice swing (素振り): any time no pitch is in flight
     if(G.phase!=='pitch' && (G.batAnim===0 || G.batAnim>=1)){ G.batAnim=0.001; G.practice=true; G.practiceT=0; SFX.swish(); }
@@ -620,8 +621,8 @@ function doSwing(mode='meet'){
   }
   G.batAnim = 0.001; G.practice=false;
   const b = G.ball;
-  const dt = (b.t - 1) * b.dur;
-  if(b.t < 0.35){ G.swing={early:true}; SFX.swish(); return; }
+  const dt = (b.t - 1) * b.dur + 0.075;
+  if(b.t < 0.25){ G.swing={early:true}; SFX.swish(); return; }
   const cs = cursorSize(); const k = mode==='power' ? POWER_CORE : 1;
   const ballR = b.endPx.s*0.037*1.6;           // the ball itself has size: touching the cursor edge counts
   const dx = (b.endPx.x - G.cursor.x)/(cs.rx*k+ballR), dy = (b.endPx.y - G.cursor.y)/(cs.ry*k+ballR);
@@ -659,7 +660,7 @@ function update(dt){
     if(input.keys['ArrowDown']||input.keys['s']) G.cursor.y+=sp;
     clampCursor();
   }
-  if(G.batAnim>0) G.batAnim = Math.min(1, G.batAnim + dt*5);
+  if(G.batAnim>0) G.batAnim = Math.min(1, G.batAnim + dt*2.8);
   if(G.powerFlash>0) G.powerFlash -= dt;
   if(G.practice && G.batAnim>=1){ G.practiceT+=dt; if(G.practiceT>0.15){ G.batAnim=0; G.practice=false; } }
   // CPU batter takes practice swings while you aim
@@ -672,7 +673,7 @@ function update(dt){
       if(G.timer>0.9){ G.phase='pitch'; G.timer=0; G.ball.t=0; }
       break;
     case 'contact':
-      if(G.timer > 0.1 + G.contact.p*0.12){ G.field = G.pendingField; G.pendingField=null; shake = 4 + G.contact.p*6; flash = G.contact.p>0.85?0.5:0.2; G.phase='field'; G.timer=0; }
+      if(G.timer > 0.24){ G.field = G.pendingField; G.pendingField=null; shake = 4 + G.contact.p*6; flash = G.contact.p>0.85?0.15:0.05; G.phase='field'; G.timer=0; }
       break;
     case 'pitch': {
       const b=G.ball; b.t += dt/b.dur;
@@ -695,7 +696,7 @@ function update(dt){
         if(G.swing) strikeSwingMiss(); else hitByPitch();
         break;
       }
-      if(b.t>=1.22){
+      if(b.t>=1.24){
         G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
         if(G.swing) strikeSwingMiss(); else judgeNoSwing();
       }
@@ -703,7 +704,7 @@ function update(dt){
     case 'after': if(G.timer>0.9){ G.phase='ready'; G.timer=0; } break;
     case 'field': {
       const f=G.field; f.t += dt/f.dur;
-      const k = easeOut(clamp((f.t-0.08)*1.12,0,1));
+      const k = clamp((f.t*f.dur-0.17)*6.8/Math.max(.01,Math.hypot(f.chaseTo.x-f.chaser.x0,f.chaseTo.z-f.chaser.z0)),0,1);
       f.chaser.x = lerp(f.chaser.x0, f.chaseTo.x, k); f.chaser.z = lerp(f.chaser.z0, f.chaseTo.z, k);
       const bp = fieldBallPos(f, f.t); f.trail.push(bp); if(f.trail.length>14) f.trail.shift();
       if(f.t>=1 && !f.applied){
@@ -1211,7 +1212,7 @@ function drawGame(){
   ctx.drawImage(getBg('bat', CAM_BAT), 0, 0, W, H);
   const fTeam = fieldingTeam(), bTeam = battingTeam();
   drawCF(fTeam);
-  drawPitcher(fTeam, G.phase==='windup'? G.pitchAnim : (G.phase==='pitch'||G.phase==='after'?1:0));
+  drawPitcher(fTeam, G.phase==='windup'? G.pitchAnim*.9 : (G.phase==='pitch'?clamp(.9+G.ball.t*.6,0,1):G.phase==='after'?1:0));
   drawZone();
   if(!playerBatting()) drawAim();
   if(G.target && !playerBatting() && G.phase!=='aim'){
@@ -1652,85 +1653,10 @@ window.addEventListener('blur',()=>{input.keys={};activePointers.clear();});
 cv.addEventListener('lostpointercapture',endPtr);
 
 
-/* Gameplay v3: articulated swing, pitch timing, readable contact and responsive control. */
+/* Gameplay controls and training state */
 let swingMode='meet';
 let training=false;
 let practiceStats={pitches:0,hits:0,hr:0,streak:0,best:0};
-const limb=(ax,ay,bx,by,width,color,outline='#23304d')=>{
-  ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
-  ctx.strokeStyle=outline;ctx.lineWidth=width+3;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();
-  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();ctx.restore();
-};
-function joint(x,y,r,c){ellipse(x,y,r,r,c,'#23304d',1.7);}
-function batShape(hx,hy,tx,ty){
-  const angle=Math.atan2(ty-hy,tx-hx),len=Math.hypot(tx-hx,ty-hy);
-  ctx.save();ctx.translate(hx,hy);ctx.rotate(angle);
-  const g=ctx.createLinearGradient(0,-8,0,8);g.addColorStop(0,'#fff0c8');g.addColorStop(.4,'#e6bc78');g.addColorStop(1,'#986039');
-  ctx.beginPath();ctx.moveTo(-8,-3);ctx.lineTo(len*.62,-5);ctx.quadraticCurveTo(len,-9,len+5,-4);ctx.quadraticCurveTo(len+10,0,len+5,4);ctx.quadraticCurveTo(len,9,len*.62,5);ctx.lineTo(-8,3);ctx.closePath();ctx.fillStyle=g;ctx.fill();ctx.strokeStyle='#523a37';ctx.lineWidth=1.5;ctx.stroke();
-  for(let i=0;i<5;i++){ctx.strokeStyle='#68513e';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(i*3-5,-3);ctx.lineTo(i*3-2,3);ctx.stroke();}
-  ctx.restore();
-}
-drawBatter=function(team,t){
-  const f=FACES[((team.idx||0)+(team===G.me?0:3))%9], col=team.c1, ink='#23304d';
-  const isContact=G.phase==='contact'&&!!G.contact;
-  let u=t<=0?0:clamp(t,0,1);
-  if(isContact)u=.47;
-  if(G.phase==='after'&&G.swing&&G.batAnim>=1)u=1;
-  const wind=Math.sin(Math.min(u/.24,1)*Math.PI/2), turn=easeOut(clamp((u-.19)/.48,0,1)), follow=clamp((u-.55)/.45,0,1);
-  const breath=t===0?Math.sin(tNow*3.7)*1.8:0;
-  const hit=G.hbp&&G.hbp.t<1;
-  const recoil=hit?Math.sin(G.hbp.t*25)*9*(1-G.hbp.t):0;
-  const x=87+turn*17+recoil,y=636+breath;
-  const hip={x:x+turn*7,y:y-42-turn*5}, sh={x:x-7+turn*18,y:y-83-turn*4};
-  const frontFoot={x:x+25+turn*10,y:y-1}, rearFoot={x:x-23,y:y-1};
-  const frontKnee={x:x+20+turn*12,y:y-22}, rearKnee={x:x-22+turn*10,y:y-23};
-  ellipse(x+6,y+5,43,8,'rgba(12,23,36,.28)');
-  limb(hip.x-10,hip.y,rearKnee.x,rearKnee.y,16,team.c2);
-  limb(rearKnee.x,rearKnee.y,rearFoot.x,rearFoot.y,14,team.c2);
-  limb(hip.x+10,hip.y,frontKnee.x,frontKnee.y,16,'#f8fbff');
-  limb(frontKnee.x,frontKnee.y,frontFoot.x,frontFoot.y,14,'#f8fbff');
-  paint(rearFoot.x-13,rearFoot.y-6,25,10,'#52617f','#172843',4);line(rearFoot.x-13,rearFoot.y-6,25,10,ink,4);
-  paint(frontFoot.x-10,frontFoot.y-6,27,10,'#52617f','#172843',4);line(frontFoot.x-10,frontFoot.y-6,27,10,ink,4);
-  ctx.save();ctx.translate(hip.x,hip.y);ctx.rotate(-.12+turn*.31);
-  paint(-24,-48,48,52,'#ffffff',team.c2,15);line(-24,-48,48,52,ink,15);
-  paint(-22,-5,44,7,col,shade(col,-35),3);
-  text(String((team.idx||0)+1),0,-23,20,col);
-  ctx.restore();
-  const headX=sh.x-3+turn*8,headY=sh.y-28;
-  ellipse(headX-28,headY+7,6,10,f.skin,ink);
-  ellipse(headX+28,headY+7,6,10,f.skin,ink);
-  ellipse(headX,headY,31,31,f.skin,ink,2);
-  shape([[headX-29,headY],[headX-24,headY+18],[headX-11,headY+26],[headX+5,headY+25],[headX+23,headY+15],[headX+28,headY-7]],f.hair,ink);
-  const hg=ctx.createLinearGradient(headX-30,headY-30,headX+30,headY+12);hg.addColorStop(0,shade(col,72));hg.addColorStop(.5,col);hg.addColorStop(1,shade(col,-50));
-  ctx.beginPath();ctx.ellipse(headX,headY-3,34,32,0,Math.PI,Math.PI*2);ctx.lineTo(headX+33,headY+12);ctx.quadraticCurveTo(headX+7,headY+23,headX-32,headY+11);ctx.closePath();ctx.fillStyle=hg;ctx.fill();ctx.strokeStyle=ink;ctx.lineWidth=2;ctx.stroke();
-  ellipse(headX-12,headY-23,11,4,'rgba(255,255,255,.3)');ellipse(headX+26,headY+1,12,7,shade(col,-35),ink);
-  if(turn>.22){ellipse(headX+26,headY+7,5,8,f.skin,ink);if(turn>.55)ellipse(headX+25,headY+2,2.2,3.8,ink);}
-  let hx=sh.x+24-wind*10,hy=sh.y-2-wind*17,tx=hx-37,ty=hy-93;
-  const sweep=clamp((u-.15)/.44,0,1);
-  if(u>0){
-    hx=lerp(sh.x+14,sh.x+48,Math.sin(sweep*Math.PI*.75));
-    hy=lerp(sh.y-19,sh.y-4,sweep);
-    const ang=-2.0+sweep*3.0+follow*1.15;
-    tx=hx+Math.cos(ang)*104;ty=hy+Math.sin(ang)*104;
-    if(isContact){const c=G.contact;hx=sh.x+39;hy=sh.y-4;const a=Math.atan2(c.y-hy,c.x-hx);tx=hx+Math.cos(a)*Math.max(86,Math.hypot(c.x-hx,c.y-hy)+9);ty=hy+Math.sin(a)*Math.max(86,Math.hypot(c.x-hx,c.y-hy)+9);}
-  }
-  const elbowA={x:sh.x-21+turn*12,y:sh.y+13},elbowB={x:sh.x+28+turn*12,y:sh.y+17-turn*16};
-  limb(sh.x-17,sh.y+5,elbowA.x,elbowA.y,13,col);limb(elbowA.x,elbowA.y,hx-4,hy+3,10,f.skin);
-  limb(sh.x+17,sh.y+4,elbowB.x,elbowB.y,14,col);limb(elbowB.x,elbowB.y,hx+6,hy-2,10,f.skin);
-  if(u>.22&&u<.65){ctx.save();ctx.globalAlpha=.38*(1-Math.abs(u-.43)/.22);ctx.strokeStyle='#fff1b6';ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(hx+Math.cos(-1.2)*95,hy+Math.sin(-1.2)*95);ctx.quadraticCurveTo(hx+100,hy-60,tx,ty);ctx.stroke();ctx.restore();}
-  batShape(hx,hy,tx,ty);joint(hx-2,hy+2,7,f.skin);joint(hx+9,hy-2,6.5,f.skin);
-};
-drawPitcher=function(team,anim){
-  const p=proj(CAM_BAT,...MOUND_W),s=p.s*1.85/70;
-  const a=clamp(anim,0,1);
-  const lift=a<.40?Math.sin(a/.40*Math.PI/2)*15:15*(1-clamp((a-.40)/.35,0,1));
-  const drive=easeOut(clamp((a-.40)/.52,0,1));
-  const lean=-.06*Math.sin(a*Math.PI)+drive*.18;
-  const arm=a<.35?lerp(.1,-2.6,a/.35):a<.78?lerp(-2.6,-5.05,(a-.35)/.43):lerp(-5.05,.95,(a-.78)/.22);
-  const px=p.x+drive*6,py=p.y+drive*4;
-  ctx.save();ctx.translate(px,py);ctx.rotate(lean);ctx.translate(-px,-py);
-  chibi(px,py,s,team,{face:'front',id:8,arm,legLift:lift,ballInHand:a<.84,mood:''});ctx.restore();
-};
 function pitchTiming(){
   if(G.pitchMeterStart==null)return 0;
   return (Math.sin((tNow-G.pitchMeterStart)*5.1-Math.PI/2)+1)/2;
@@ -1849,6 +1775,279 @@ drawHUD=function(){
   }
 };
 window.addEventListener('keydown',e=>{if(scene==='game'&&G&&!playerBatting()&&G.phase==='aim'&&(e.key===' '||e.key==='Enter')){e.preventDefault();releaseSelected();}});
+
+
+/* Diamond engine: articulated world-space meshes and shared camera projection. */
+const V3={
+ add:(a,b)=>a.map((x,i)=>x+b[i]),sub:(a,b)=>a.map((x,i)=>x-b[i]),mul:(a,k)=>a.map(x=>x*k),
+ dot:(a,b)=>a.reduce((v,x,i)=>v+x*b[i],0),cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+ norm:a=>{const l=Math.hypot(...a)||1;return a.map(x=>x/l);}, mix:(a,b,t)=>a.map((x,i)=>lerp(x,b[i],t))
+};
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+function keyPose(frames,t){
+  for(let i=1;i<frames.length;i++)if(t<=frames[i][0])return V3.mix(frames[i-1][1],frames[i][1],smooth((t-frames[i-1][0])/(frames[i][0]-frames[i-1][0])));
+  return frames[frames.length-1][1].slice();
+}
+function meshRenderer(cam){
+  const faces=[];const light=V3.norm([-.5,.85,-.45]);
+  function face(v,col,n){
+    const center=v.reduce((a,p)=>V3.add(a,V3.mul(p,1/v.length)),[0,0,0]);
+    if(V3.dot(n,V3.sub(cam.pos,center))<-.001)return;
+    const q=v.map(p=>proj(cam,...p));if(q.some(p=>!p))return;
+    const depth=V3.dot(V3.sub(center,cam.pos),cam.F);
+    const lit=.64+.36*Math.max(0,V3.dot(n,light));
+    const c=parseInt(col.slice(1),16),rgb=[c>>16&255,c>>8&255,c&255].map(x=>Math.round(x*lit));
+    faces.push({q,depth,fill:'rgb('+rgb.join(',')+')'});
+  }
+  function surface(rows,col,center){
+    for(let i=0;i<rows.length-1;i++)for(let j=0;j<rows[i].length;j++){
+      const k=(j+1)%rows[i].length,v=[rows[i][j],rows[i+1][j],rows[i+1][k],rows[i][k]];
+      let n=V3.norm(V3.cross(V3.sub(v[1],v[0]),V3.sub(v[3],v[0])));
+      const mid=v.reduce((a,p)=>V3.add(a,V3.mul(p,.25)),[0,0,0]);
+      if(V3.dot(n,V3.sub(mid,center))<0)n=V3.mul(n,-1);
+      face(v,col,n);
+    }
+  }
+  function tube(a,b,r0,r1,col,N=10){
+    const axis=V3.norm(V3.sub(b,a)),u=V3.norm(V3.cross(axis,Math.abs(axis[1])>.9?[1,0,0]:[0,1,0])),v=V3.cross(axis,u);
+    const ring=(p,r)=>Array.from({length:N},(_,i)=>{const th=i*2*Math.PI/N;return V3.add(p,V3.add(V3.mul(u,r*Math.cos(th)),V3.mul(v,r*Math.sin(th))));});
+    const rows=[ring(a,.001),ring(a,r0),ring(b,r1),ring(b,.001)];
+    surface(rows,col,V3.mix(a,b,.5));
+  }
+  function oval(p,rad,col,yaw=0,N=12,M=8,lo=-Math.PI/2,hi=Math.PI/2){
+    const co=Math.cos(yaw),si=Math.sin(yaw);
+    const rows=Array.from({length:M+1},(_,i)=>{const ph=lerp(lo,hi,i/M);return Array.from({length:N},(_,j)=>{const th=j*2*Math.PI/N,x=rad[0]*Math.cos(ph)*Math.cos(th),z=rad[2]*Math.cos(ph)*Math.sin(th);return [p[0]+x*co-z*si,p[1]+rad[1]*Math.sin(ph),p[2]+x*si+z*co];});});
+    surface(rows,col,p);
+  }
+  function flush(){
+    faces.sort((a,b)=>b.depth-a.depth);
+    for(const f of faces){ctx.beginPath();f.q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle=f.fill;ctx.fill();ctx.strokeStyle=f.fill;ctx.lineWidth=.45;ctx.stroke();}
+  }
+  return {tube,oval,flush};
+}
+function worldShadow(cam,x,z,r=.46){
+  const p=proj(cam,x,.015,z);if(!p)return;
+  ellipse(p.x,p.y,p.s*r,p.s*r*.22,'rgba(8,24,35,.23)');
+}
+function athlete(cam,team,pose,id=0,bat=null,glove=null){
+  const m=meshRenderer(cam),c=team.c1,cloth=team.c2,skin=FACES[(id+(team.c1===TEAM_ME.c1?0:3))%9].skin;
+  const {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir}=pose;
+  const y=pose.yaw||0;
+  const axis=V3.norm(side),front=V3.norm(faceDir);
+  const at=(p,v,k)=>V3.add(p,V3.mul(v,k));
+  worldShadow(cam,hip[0],hip[2]);
+  for(let i=0;i<2;i++){
+    const sign=i?1:-1,h=at(hip,axis,sign*.105);
+    m.tube(h,knees[i],.115,.09,cloth);m.oval(knees[i],[.09,.09,.09],cloth,0,8,5);
+    const ankle=V3.add(feet[i],[0,.12,0]);
+    m.tube(knees[i],ankle,.086,.06,cloth);
+    m.tube(V3.mix(knees[i],ankle,.78),ankle,.065,.06,c);
+    m.oval(at(V3.add(feet[i],[0,.06,0]),front,.05),[.12,.065,.075],'#202b42',y,10,5);
+  }
+  const waist=V3.mix(hip,shoulder,.22);
+  m.oval(V3.mix(hip,shoulder,.48),[.19,.29,.13],cloth,y,14,10);
+  m.oval(waist,[.183,.047,.135],c,y,12,5);
+  m.tube(shoulder,V3.add(head,[0,-.13,0]),.065,.064,skin);
+  for(let i=0;i<2;i++){
+    const sign=i?1:-1,sh=at(shoulder,axis,sign*.19);
+    const mid=V3.mix(sh,elbows[i],.5);
+    m.oval(sh,[.105,.1,.1],c,y,10,6);
+    m.tube(sh,mid,.09,.077,c);
+    m.tube(mid,elbows[i],.073,.063,skin);
+    m.oval(elbows[i],[.065,.065,.065],skin,0,8,5);
+    m.tube(elbows[i],hands[i],.06,.043,skin);
+    m.oval(hands[i],[.058,.055,.065],bat?'#f0f2f7':skin,y,10,6);
+  }
+  m.oval(head,[.155,.18,.145],skin,y,16,10);
+  const hair=at(head,front,-.058);
+  m.oval(V3.add(hair,[0,.045,0]),[.155,.148,.12],'#34313b',y,12,7);
+  const cap=V3.add(head,[0,.075,0]);
+  m.oval(cap,[.173,.145,.162],c,y,16,8,-.16,Math.PI/2);
+  m.oval(at(V3.add(cap,[0,-.004,0]),front,.115),[.112,.022,.156],c,y,14,6);
+  const nose=at(V3.add(head,[0,-.018,0]),front,.142);
+  m.oval(nose,[.034,.039,.035],skin,y,8,5);
+  for(const sign of [-1,1]){
+    const eye=at(at(V3.add(head,[0,.012,0]),front,.132),axis,sign*.055);
+    m.oval(eye,[.018,.023,.019],'#273349',y,8,5);
+    m.oval(at(V3.add(head,[0,-.025,0]),axis,sign*.147),[.028,.045,.036],skin,y,8,5);
+  }
+  if(glove)m.oval(glove,[.135,.115,.095],'#98603b',y,12,7);
+  if(bat){
+    const {base,dir}=bat;
+    m.tube(base,V3.add(base,V3.mul(dir,.27)),.017,.018,'#393c45',12);
+    m.tube(V3.add(base,V3.mul(dir,.27)),V3.add(base,V3.mul(dir,.58)),.018,.033,'#c5a478',12);
+    m.tube(V3.add(base,V3.mul(dir,.58)),V3.add(base,V3.mul(dir,.84)),.033,.034,'#e5c38f',12);
+    m.oval(V3.add(base,V3.mul(dir,.84)),[.034,.034,.034],'#e5c38f',0,10,6);
+    m.oval(base,[.027,.027,.027],'#373b45',0,10,5);
+  }
+  m.flush();
+}
+function batterRig(u,aim,team,poseContact=false){
+  // Right-handed hitter stands on third-base side, left foot towards pitcher.
+  // Barrel begins behind the rear shoulder (negative Z) and rotates through the plate
+  // on a mostly horizontal X/Z arc before wrapping across the lead shoulder.
+  const load=smooth(u/.21),rotate=smooth((u-.20)/.38),follow=smooth((u-.56)/.44);
+  const hip=[-.80+rotate*.055,.85-load*.055+rotate*.035,-.02+rotate*.095];
+  const yaw=lerp(0,1.65,rotate),side=[Math.sin(yaw),0,Math.cos(yaw)],faceDir=[Math.cos(yaw),0,-Math.sin(yaw)];
+  const shoulder=[hip[0]-.035+rotate*.08,hip[1]+.45,hip[2]-.035+rotate*.09];
+  const head=[shoulder[0]+.04,shoulder[1]+.25,shoulder[2]+.02];
+  const feet=[[-.82,0,-.36],[-.82,0,.31+rotate*.12]];
+  const knees=[[-.75,.40,-.29+rotate*.07],[-.73,.43,.23+rotate*.09]];
+  let grip=keyPose([[0,[-.62,1.35,-.28]],[.2,[-.64,1.31,-.36]],[.48,[-.47,aim[1]+.055,.06]],[.68,[-.57,aim[1]+.13,.42]],[1,[-.90,1.47,.40]]],u);
+  let angle=keyPose([[0,[-1.0,1.12]],[.2,[-1.42,.67]],[.48,[.03,-.10]],[.68,[1.12,.12]],[1,[2.7,.55]]],u);
+  // angle is azimuth from plateward +X toward pitcher +Z, plus elevation.
+  let dir=V3.norm([Math.cos(angle[0])*Math.cos(angle[1]),Math.sin(angle[1]),Math.sin(angle[0])*Math.cos(angle[1])]);
+  if(poseContact){
+    // Solve the grip so the fixed-length sweet spot, not an extending bat, meets the ball.
+    const ball=aim;
+    dir=V3.norm([1,-.08,.10]);
+    grip=V3.sub(ball,V3.mul(dir,.69));
+    grip[0]=clamp(grip[0],-.99,-.30);
+    dir=V3.norm(V3.sub(ball,grip));
+  }
+  const hands=[V3.add(grip,V3.mul(dir,.05)),V3.add(grip,V3.mul(dir,.14))];
+  const elbows=[[-.96+rotate*.19,1.13-load*.03,-.23+rotate*.13],[-.52+rotate*.05,1.14-load*.08,.14+rotate*.07]];
+  if(poseContact){
+    elbows[0]=V3.mix(V3.add(shoulder,V3.mul(side,-.19)),hands[0],.5);elbows[0][0]-=.12;elbows[0][1]-=.10;
+    elbows[1]=V3.mix(V3.add(shoulder,V3.mul(side,.19)),hands[1],.5);elbows[1][1]-=.12;
+  }
+  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir,yaw:yaw-Math.PI/2,bat:{base:V3.sub(grip,V3.mul(dir,.025)),dir}};
+}
+drawBatter=function(team,t){
+  let u=t>0?clamp(t,0,1):0;
+  if(G.phase==='contact')u=.48+smooth(G.timer/.24)*.48;
+  const contact=G.phase==='contact'&&G.timer<.055;
+  const aim=G.contact&&G.phase==='contact'?G.contact.world:zoneToWorld((G.cursor.x-ZC.x)/ZC.hw,(G.cursor.y-ZC.y)/ZC.hh);
+  const p=batterRig(u,aim,team,contact);
+  athlete(CAM_BAT,team,p,team.idx,p.bat);
+};
+function pitcherRig(a){
+  const stride=smooth((a-.36)/.46),lift=Math.sin(Math.PI*clamp(a/.66,0,1))*.55,finish=smooth((a-.80)/.20);
+  const hip=[-.04,.86+lift*.12,18.34-stride*.62],shoulder=[-.035+stride*.04,1.36-finish*.15,hip[2]-stride*.16];
+  const head=V3.add(shoulder,[0,.25,-finish*.10]);
+  const feet=[[-.16,0,18.46],[.17,lift,18.33-stride*1.10]];
+  const knees=[[-.16,.43,18.38],[.16,.46+lift*.65,18.30-stride*.95]];
+  const hand=keyPose([[0,[-.08,1.20,18.10]],[.28,[-.24,1.28,18.32]],[.51,[-.58,1.55,18.57]],[.71,[-.42,1.94,18.16]],[.9,RELEASE],[1,[.25,1.02,16.80]]],a);
+  const elbow=keyPose([[0,[-.25,1.18,18.22]],[.50,[-.42,1.40,18.48]],[.75,[-.40,1.60,17.95]],[.9,[-.32,1.55,17.43]],[1,[-.10,1.14,17.05]]],a);
+  const glove=[.22,1.20-finish*.15,18.04-stride*.45];
+  return {hip,shoulder,head,feet,knees,elbows:[elbow,[.29,1.12,18.17-stride*.40]],hands:[hand,glove],side:[1,0,0],faceDir:[0,0,-1],yaw:0,glove};
+}
+drawPitcher=function(team,anim){
+  const a=clamp(anim,0,1),p=pitcherRig(a);
+  athlete(CAM_BAT,team,p,8,null,p.glove);
+  if(a<.9){const q=proj(CAM_BAT,...p.hands[0]);if(q)ballSprite(q.x,q.y,Math.max(1.4,q.s*.037));}
+};
+function runRig(x,z,dx,dz,run,phase){
+  const forward=V3.norm([dx,0,dz]),side=[-forward[2],0,forward[0]],yaw=Math.atan2(side[2],side[0]),stride=Math.sin(phase)*run;
+  const hip=[x,.86+Math.abs(stride)*.045,z],shoulder=V3.add(hip,[forward[0]*run*.11,.45,forward[2]*run*.11]),head=V3.add(shoulder,[0,.25,0]);
+  const feet=[],knees=[],elbows=[],hands=[];
+  for(const sign of [-1,1]){
+    const at=(p,s,f,h)=>V3.add(p,V3.add(V3.mul(side,s),V3.add(V3.mul(forward,f),[0,h,0])));
+    const p=sign*stride;
+    feet.push(at([x,0,z],sign*.11,p*.30,Math.max(0,-p)*.13));
+    knees.push(at([x,.43,z],sign*.12,p*.19,Math.max(0,p)*.14));
+    elbows.push(at(shoulder,sign*.24,-p*.18,-.20));
+    hands.push(at(shoulder,sign*.20,p*.24+.12,-.27+Math.abs(p)*.08));
+  }
+  return {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir:forward,yaw};
+}
+chibiAt=function(cam,wx,wz,team,opt={},height=1.7){
+  const p=runRig(wx,wz,opt.dx??0,opt.dz??-1,opt.run??0,tNow*17+(opt.id||0));
+  athlete(cam,team,p,opt.id||0,null,opt.glove?p.hands[0]:null);
+};
+function launchTrajectory(o){
+  const dir=clamp(o.dir,-.995,.995)*Math.PI/4;
+  let angle=clamp(12+(o.launch||0)*53,-12,63)*Math.PI/180;
+  const speed=clamp(16+o.power*35,14,57);
+  let x=0,y=.95,z=.2,vx=Math.sin(dir)*speed*Math.cos(angle),vy=speed*Math.sin(angle),vz=Math.cos(dir)*speed*Math.cos(angle);
+  let time=0, bounced=false, hr=false, wallHit=false;
+  const path=[[x,y,z]], step=1/60;
+  for(let i=0;i<360;i++){
+    const prevR=Math.hypot(x,z);
+    const drag=Math.hypot(vx,vy,vz)*.0034;
+    vx-=vx*drag*step;vz-=vz*drag*step;vy-=(9.81+vy*drag)*step;
+    x+=vx*step;y+=vy*step;z+=vz*step;time+=step;
+    const R=Math.hypot(x,z),wall=fenceR(dir);
+    if(!wallHit&&prevR<wall&&R>=wall){
+      if(y>3.6&&!bounced){hr=true;path.push([x,y,z]);break;}
+      wallHit=true;vx*=-.25;vz*=-.25;vy*=.5;
+    }
+    if(y<=.037){y=.037;if(!bounced){bounced=true;path.push([x,y,z]);if(angle>.12)break;}vy=Math.abs(vy)*.34;vx*=.82;vz*=.82;if(Math.abs(vy)<.8)vy=0;vx*=.988;vz*=.988;}
+    path.push([x,y,z]);
+    if(bounced&&Math.hypot(vx,vz)<4)break;
+  }
+  return {path,hr,bounced,angle,dir,time,speed};
+}
+makeFieldPlay=function(o){
+  const flight=launchTrajectory(o),path=flight.path;
+  const fielders=FIELDERS0.map(f=>({x:f[0],z:f[1],lab:f[2],x0:f[0],z0:f[1]}));
+  let best=null,catchIdx=-1,nearest=Infinity,bestIdx=path.length-1;
+  for(let i=8;i<path.length;i++){
+    const p=path[i];if(p[1]>1.9)continue;
+    const t=i/60;
+    for(const fl of fielders){
+      if(fl.lab==='捕')continue;
+      const distance=Math.hypot(p[0]-fl.x,p[2]-fl.z);
+      if(distance<nearest){nearest=distance;best=fl;bestIdx=i;}
+      if(distance<=Math.max(0,t-.22)*6.8+.65&&catchIdx<0){catchIdx=i;best=fl;}
+    }
+    if(catchIdx>=0)break;
+  }
+  if(!best)best=fielders[6];
+  const airborne=flight.angle>.12;
+  let result;
+  if(flight.hr){result='hr';catchIdx=-1;}
+  else if(catchIdx>=0){
+    if(airborne)result=flight.angle>.65?'popout':flight.angle>.28?'flyout':'lineout';
+    else {
+      const p=path[catchIdx],throwTime=Math.hypot(19.4-p[0],19.4-p[2])/28+.45;
+      result=catchIdx/60+throwTime<4.15?'groundout':'single';
+    }
+  }else{
+    const p=path[path.length-1],dist=Math.hypot(p[0],p[2]);
+    result=dist>100?'triple':dist>73?'double':'single';
+  }
+  const idx=catchIdx>=0?catchIdx:path.length-1;
+  const landing=path[idx],out=['groundout','lineout','flyout','popout'].includes(result);
+  const dur=Math.max(.45,idx/60),end=landing.slice();
+  const target=flight.hr?path[Math.min(path.length-1,Math.floor(path.length*.8))]:catchIdx>=0?landing:path[bestIdx];
+  o.res=result;
+  CAM_FIELD=FIELD_CAMS[flight.dir<-.28?0:flight.dir>.28?2:1];
+  return {o,land:end,peak:0,dur,bounce:!airborne,t:0,fielders,chaser:best,chaseTo:{x:target[0],z:target[2]},isOut:out,applied:false,trail:[],path:path.slice(0,idx+1),airborne,initialBases:G.bases.slice(),flight};
+};
+fieldBallPos=function(f,t){
+  const a=f.path;if(!a)return [0,0,0];
+  if(t>=1&&f.isOut)return [f.chaser.x,.98,f.chaser.z];
+  const k=clamp(t,0,1)*(a.length-1),i=Math.floor(k);
+  return V3.mix(a[i],a[Math.min(i+1,a.length-1)],k-i);
+};
+drawField=function(){
+  const f=G.field,cam=CAM_FIELD;
+  ctx.save();if(isWide()){ctx.translate(0,VIEW.y);ctx.scale(1,VIEW.h/H);}
+  ctx.drawImage(getBg(cam.key,cam),0,0,W,H);
+  const bt=battingTeam(),ft=fieldingTeam(),actors=[];
+  f.fielders.forEach((fl,i)=>{
+    const moving=fl===f.chaser&&f.t<1;
+    actors.push({z:fl.z,draw:()=>chibiAt(cam,fl.x,fl.z,ft,{id:i,dx:moving?f.chaseTo.x-fl.x:0,dz:moving?f.chaseTo.z-fl.z:-1,run:moving?1:0,glove:true})});
+  });
+  const runProgress=clamp(f.t*f.dur/4.15,0,1),rb=BASES_W[0];
+  actors.push({z:rb[1]*runProgress,draw:()=>chibiAt(cam,rb[0]*runProgress,rb[1]*runProgress,bt,{id:bt.idx,dx:1,dz:1,run:runProgress<1?1:0})});
+  f.initialBases.forEach((runner,i)=>{
+    if(!runner)return;const from=BASES_W[i],to=BASES_W[(i+1)%4];
+    const progress=f.isOut&&f.airborne?0:runProgress;
+    const x=lerp(from[0],to[0],progress),z=lerp(from[1],to[1],progress);
+    actors.push({z,draw:()=>chibiAt(cam,x,z,bt,{dx:to[0]-from[0],dz:to[1]-from[1],run:progress>0&&progress<1?1:0})});
+  });
+  actors.sort((a,b)=>b.z-a.z).forEach(a=>a.draw());
+  const bp=fieldBallPos(f,f.t),sh=proj(cam,bp[0],0,bp[2]),p=proj(cam,...bp);
+  if(sh)ellipse(sh.x,sh.y,3.5,1.8,'rgba(0,0,0,.35)');
+  if(p)ballSprite(p.x,p.y,clamp(p.s*.037,2.8,7));
+  if(f.o.res==='hr'&&f.t>=1)text('HOME RUN',W/2,210,33,'#fff1a0','center','#18375b',5);
+  ctx.restore();
+};
+// On small screens keep batters and contact inside the central broadcast viewport.
+const prevGameDraw=drawGame;
+drawGame=function(){prevGameDraw();};
 
 requestAnimationFrame(loop);
 // prerender scenery so the first hit doesn't stutter
