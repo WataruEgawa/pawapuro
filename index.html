@@ -1788,7 +1788,7 @@ function keyPose(frames,t){
   for(let i=1;i<frames.length;i++)if(t<=frames[i][0])return V3.mix(frames[i-1][1],frames[i][1],smooth((t-frames[i-1][0])/(frames[i][0]-frames[i-1][0])));
   return frames[frames.length-1][1].slice();
 }
-function meshRenderer(cam){
+function meshRenderer(cam,low=false){
   const faces=[];const light=V3.norm([-.5,.85,-.45]);
   function face(v,col,n){
     const center=v.reduce((a,p)=>V3.add(a,V3.mul(p,1/v.length)),[0,0,0]);
@@ -1809,12 +1809,14 @@ function meshRenderer(cam){
     }
   }
   function tube(a,b,r0,r1,col,N=10){
+    if(low)N=Math.min(N,6);
     const axis=V3.norm(V3.sub(b,a)),u=V3.norm(V3.cross(axis,Math.abs(axis[1])>.9?[1,0,0]:[0,1,0])),v=V3.cross(axis,u);
     const ring=(p,r)=>Array.from({length:N},(_,i)=>{const th=i*2*Math.PI/N;return V3.add(p,V3.add(V3.mul(u,r*Math.cos(th)),V3.mul(v,r*Math.sin(th))));});
     const rows=[ring(a,.001),ring(a,r0),ring(b,r1),ring(b,.001)];
     surface(rows,col,V3.mix(a,b,.5));
   }
   function oval(p,rad,col,yaw=0,N=12,M=8,lo=-Math.PI/2,hi=Math.PI/2){
+    if(low){N=Math.min(N,7);M=Math.min(M,4);}
     const co=Math.cos(yaw),si=Math.sin(yaw);
     const rows=Array.from({length:M+1},(_,i)=>{const ph=lerp(lo,hi,i/M);return Array.from({length:N},(_,j)=>{const th=j*2*Math.PI/N,x=rad[0]*Math.cos(ph)*Math.cos(th),z=rad[2]*Math.cos(ph)*Math.sin(th);return [p[0]+x*co-z*si,p[1]+rad[1]*Math.sin(ph),p[2]+x*si+z*co];});});
     surface(rows,col,p);
@@ -1830,7 +1832,7 @@ function worldShadow(cam,x,z,r=.46){
   ellipse(p.x,p.y,p.s*r,p.s*r*.22,'rgba(8,24,35,.23)');
 }
 function athlete(cam,team,pose,id=0,bat=null,glove=null){
-  const m=meshRenderer(cam),c=team.c1,cloth=team.c2,skin=FACES[(id+(team.c1===TEAM_ME.c1?0:3))%9].skin;
+  const m=meshRenderer(cam,(proj(cam,...pose.hip)?.s||0)<45),c=team.c1,cloth=team.c2,skin=FACES[(id+(team.c1===TEAM_ME.c1?0:3))%9].skin;
   const {hip,shoulder,head,feet,knees,elbows,hands,side,faceDir}=pose;
   const y=pose.yaw||0;
   const axis=V3.norm(side),front=V3.norm(faceDir);
@@ -1888,22 +1890,21 @@ function batterRig(u,aim,team,poseContact=false){
   // on a mostly horizontal X/Z arc before wrapping across the lead shoulder.
   const load=smooth(u/.21),rotate=smooth((u-.20)/.38),follow=smooth((u-.56)/.44);
   const hip=[-.80+rotate*.055,.85-load*.055+rotate*.035,-.02+rotate*.095];
-  const yaw=lerp(0,1.65,rotate),side=[Math.sin(yaw),0,Math.cos(yaw)],faceDir=[Math.cos(yaw),0,-Math.sin(yaw)];
+  const yaw=lerp(0,-1.65,rotate),side=[Math.sin(yaw),0,Math.cos(yaw)],faceDir=[Math.cos(yaw),0,-Math.sin(yaw)];
   const shoulder=[hip[0]-.035+rotate*.08,hip[1]+.45,hip[2]-.035+rotate*.09];
   const head=[shoulder[0]+.04,shoulder[1]+.25,shoulder[2]+.02];
   const feet=[[-.82,0,-.36],[-.82,0,.31+rotate*.12]];
   const knees=[[-.75,.40,-.29+rotate*.07],[-.73,.43,.23+rotate*.09]];
-  let grip=keyPose([[0,[-.62,1.35,-.28]],[.2,[-.64,1.31,-.36]],[.48,[-.47,aim[1]+.055,.06]],[.68,[-.57,aim[1]+.13,.42]],[1,[-.90,1.47,.40]]],u);
-  let angle=keyPose([[0,[-1.0,1.12]],[.2,[-1.42,.67]],[.48,[.03,-.10]],[.68,[1.12,.12]],[1,[2.7,.55]]],u);
+  const contactDir=V3.norm([1,-.08,.10]),contactGrip=V3.sub(aim,V3.mul(contactDir,.69));
+  let grip=keyPose([[0,[-.62,1.35,-.28]],[.2,[-.64,1.31,-.36]],[.48,contactGrip],[.68,[-.57,aim[1]+.13,.42]],[1,[-.90,1.47,.40]]],u);
+  let angle=keyPose([[0,[-1.0,1.12]],[.2,[-1.42,.67]],[.48,[Math.atan2(contactDir[2],contactDir[0]),Math.asin(contactDir[1])]],[.68,[1.12,.12]],[1,[2.7,.55]]],u);
   // angle is azimuth from plateward +X toward pitcher +Z, plus elevation.
   let dir=V3.norm([Math.cos(angle[0])*Math.cos(angle[1]),Math.sin(angle[1]),Math.sin(angle[0])*Math.cos(angle[1])]);
   if(poseContact){
     // Solve the grip so the fixed-length sweet spot, not an extending bat, meets the ball.
     const ball=aim;
-    dir=V3.norm([1,-.08,.10]);
-    grip=V3.sub(ball,V3.mul(dir,.69));
-    grip[0]=clamp(grip[0],-.99,-.30);
-    dir=V3.norm(V3.sub(ball,grip));
+    dir=contactDir;
+    grip=contactGrip;
   }
   const hands=[V3.add(grip,V3.mul(dir,.05)),V3.add(grip,V3.mul(dir,.14))];
   const elbows=[[-.96+rotate*.19,1.13-load*.03,-.23+rotate*.13],[-.52+rotate*.05,1.14-load*.08,.14+rotate*.07]];
@@ -1916,7 +1917,7 @@ function batterRig(u,aim,team,poseContact=false){
 drawBatter=function(team,t){
   let u=t>0?clamp(t,0,1):0;
   if(G.phase==='contact')u=.48+smooth(G.timer/.24)*.48;
-  const contact=G.phase==='contact'&&G.timer<.055;
+  const contact=G.phase==='contact'&&G.timer<.025;
   const aim=G.contact&&G.phase==='contact'?G.contact.world:zoneToWorld((G.cursor.x-ZC.x)/ZC.hw,(G.cursor.y-ZC.y)/ZC.hh);
   const p=batterRig(u,aim,team,contact);
   athlete(CAM_BAT,team,p,team.idx,p.bat);
@@ -2009,15 +2010,22 @@ makeFieldPlay=function(o){
   }
   const idx=catchIdx>=0?catchIdx:path.length-1;
   const landing=path[idx],out=['groundout','lineout','flyout','popout'].includes(result);
-  const dur=Math.max(.45,idx/60),end=landing.slice();
+  let dur=Math.max(.45,idx/60);const end=landing.slice(),playPath=path.slice(0,idx+1);let throwEnd=null;
+  if(result==='groundout'){
+    const first=[19.4,1.05,19.4],from=[landing[0],.95,landing[2]],throwDur=Math.max(.25,Math.hypot(first[0]-from[0],first[2]-from[2])/28);
+    for(let i=0;i<12;i++)playPath.push(from.slice());
+    for(let i=1;i<=Math.ceil(throwDur*60);i++){const u=i/Math.ceil(throwDur*60),p=V3.mix(from,first,u);p[1]+=.85*Math.sin(Math.PI*u);playPath.push(p);}
+    dur=(playPath.length-1)/60;throwEnd=first;
+  }
   const target=flight.hr?path[Math.min(path.length-1,Math.floor(path.length*.8))]:catchIdx>=0?landing:path[bestIdx];
+  if(result==='groundout'){const first=fielders.find(fl=>fl.lab==='一');if(first&&first!==best){first.x=19.4;first.z=19.4;}}
   o.res=result;
   CAM_FIELD=FIELD_CAMS[flight.dir<-.28?0:flight.dir>.28?2:1];
-  return {o,land:end,peak:0,dur,bounce:!airborne,t:0,fielders,chaser:best,chaseTo:{x:target[0],z:target[2]},isOut:out,applied:false,trail:[],path:path.slice(0,idx+1),airborne,initialBases:G.bases.slice(),flight};
+  return {o,land:end,peak:0,dur,bounce:!airborne,t:0,fielders,chaser:best,chaseTo:{x:target[0],z:target[2]},isOut:out,applied:false,trail:[],path:playPath,throwEnd,airborne,initialBases:G.bases.slice(),flight};
 };
 fieldBallPos=function(f,t){
   const a=f.path;if(!a)return [0,0,0];
-  if(t>=1&&f.isOut)return [f.chaser.x,.98,f.chaser.z];
+  if(t>=1&&f.isOut)return f.throwEnd||[f.chaser.x,.98,f.chaser.z];
   const k=clamp(t,0,1)*(a.length-1),i=Math.floor(k);
   return V3.mix(a[i],a[Math.min(i+1,a.length-1)],k-i);
 };
@@ -2027,7 +2035,7 @@ drawField=function(){
   ctx.drawImage(getBg(cam.key,cam),0,0,W,H);
   const bt=battingTeam(),ft=fieldingTeam(),actors=[];
   f.fielders.forEach((fl,i)=>{
-    const moving=fl===f.chaser&&f.t<1;
+    const moving=fl===f.chaser&&f.t<1&&Math.hypot(f.chaseTo.x-fl.x,f.chaseTo.z-fl.z)>.15;
     actors.push({z:fl.z,draw:()=>chibiAt(cam,fl.x,fl.z,ft,{id:i,dx:moving?f.chaseTo.x-fl.x:0,dz:moving?f.chaseTo.z-fl.z:-1,run:moving?1:0,glove:true})});
   });
   const runProgress=clamp(f.t*f.dur/4.15,0,1),rb=BASES_W[0];
