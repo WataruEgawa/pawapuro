@@ -302,7 +302,7 @@ const CLUBS=[
  {key:'gorillas',name:'ドスコイ・ゴリラーズ',short:'ゴリラーズ',code:'DG',c1:'#2349b7',accent:'#eabf42',c2:'#f7f8ff',colorName:'ブルー × ゴールド',names:['いだてん','てんま','くろがね','だいもん','ばんどう','おにづか','ささき','むさし','くまだ']},
  {key:'falcons',name:'サンダーファルコンズ',short:'ファルコンズ',code:'TF',c1:'#a80e32',accent:'#263044',c2:'#fff5f6',colorName:'クリムゾン × ブラック',names:['つばさ','しゅん','あかつき','らいじん','ほむら','そら','いぶき','れん','かける']},
  {key:'sharks',name:'マリンシャークス',short:'シャークス',code:'MS',c1:'#086f9b',accent:'#13c9ca',c2:'#f1fcff',colorName:'ブルー × ターコイズ',names:['なぎ','かい','しおん','あおば','りゅう','しぶき','みなみ','なみ','うしお']},
- {key:'foxes',name:'ブレイブフォックス',short:'フォックス',code:'BF',c1:'#ad2868',accent:'#ff67a8',c2:'#fff3fa',colorName:'ピンク × パープル',names:['こはく','りん','あかね','きら','ゆず','はく','もも','つむぎ','ひかり']}
+ {key:'foxes',name:'ブレイブフォックス',short:'フォックス',code:'BF',c1:'#38265f',accent:'#f34e98',c2:'#fff3fa',colorName:'ピンク × パープル',names:['こはく','りん','あかね','きら','ゆず','はく','もも','つむぎ','ひかり']}
 ];
 let clubIndex=0,opponentIndex=1;
 try{const saved=Number(localStorage.getItem('pawapuro.team'));if(Number.isInteger(saved)&&saved>=0&&saved<5)clubIndex=saved;}catch(_){}
@@ -310,7 +310,7 @@ if(opponentIndex===clubIndex)opponentIndex=(clubIndex+1)%5;
 const TEAM_ME={...CLUBS[clubIndex]},TEAM_CPU={...CLUBS[opponentIndex]};
 function applyClubs(){if(opponentIndex===clubIndex)opponentIndex=(clubIndex+1)%5;Object.assign(TEAM_ME,CLUBS[clubIndex]);Object.assign(TEAM_CPU,CLUBS[opponentIndex]);}
 function selectClub(i){clubIndex=(i+5)%5;applyClubs();try{localStorage.setItem('pawapuro.team',String(clubIndex));}catch(_){}}
-function makeClubTeam(club,isPlayer){return Object.assign(makeTeam(club.name,club.short,club.c1,club.c2,club.names,isPlayer),{key:club.key,code:club.code,accent:club.accent,colorName:club.colorName});}
+function makeClubTeam(club,isPlayer){const t=Object.assign(makeTeam(club.name,club.short,club.c1,club.c2,club.names,isPlayer),{key:club.key,code:club.code,accent:club.accent,colorName:club.colorName});t.pitcher.name=club.names[8];return t;}
 
 // ---------- game state ----------
 let G = null;
@@ -685,7 +685,7 @@ cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', e
 window.addEventListener('keydown', e=>{
   initAudio(); input.keys[e.key]=true;
   if((e.key==='x'||e.key==='X'||e.key==='Shift') && scene==='game' && G && playerBatting()){ e.preventDefault(); doSwing('power'); return; }
-  if(e.key===' '||e.key==='Enter'||e.key==='z'||e.key==='Z'){ e.preventDefault(); if(scene==='game' && G && playerBatting()) doSwing('meet'); else if(scene==='title') menuAdvance(); else if(scene==='end') scene='title'; }
+  if(e.key===' '||e.key==='Enter'||e.key==='z'||e.key==='Z'){ e.preventDefault(); if(scene==='game' && G && playerBatting()) doSwing('meet'); else if(scene==='title') menuAdvance(); else if(scene==='end'){menuStage='home';scene='title';} }
 });
 window.addEventListener('keyup', e=>{ input.keys[e.key]=false; });
 const PAD = {x:12, y:H-178, w:196, h:160};
@@ -1701,7 +1701,7 @@ drawBanner=function(){
   if(!isWide()){oldBanner();return;}
   if(G.phase!=='banner'&&G.phase!=='change')return;
   const k=easeOut(clamp(G.timer/.3,0,1)),y=VIEW.y+VIEW.h/2;
-  ctx.save();ctx.globalAlpha=k;paint(8,y-57,W-16,114,playerBatting()?'#f58b30':'#2e73e2','#13356e',12);
+  ctx.save();ctx.globalAlpha=k;paint(8,y-57,W-16,114,battingTeam().accent||battingTeam().c1,battingTeam().c1,12);
   text(G.msg,W/2,y-12,40,'#fff','center','#14284d',5);
   if(G.sub)text(G.sub,W/2,y+28,15,'#fff1ba');ctx.restore();
 };
@@ -1714,7 +1714,7 @@ function endContent(x,y,w){
   text(best.name,x+93,y+107,23,'#fff','left');
   text(best.h+'安打  '+best.hr+'本塁打  '+best.rbi+'打点',x+93,y+137,13,'#c4deff','left');
   button(x,y+188,w,57,'もう1試合！  ›',newGame,{col:UI.orange,size:22});
-  button(x,y+256,w,43,'タイトルへ',()=>{scene='title';},{size:16});
+  button(x,y+256,w,43,'タイトルへ',()=>{menuStage='home';scene='title';},{size:16});
 }
 drawEnd=function(){
   frameBackground();const win=G.outcome==='win',o=G.outcome;
@@ -1826,7 +1826,7 @@ drawHUD=function(){
   if(training){
     const x=isWide()?leftEdge()+12:166,y=isWide()?VIEW.y+218:180,w=isWide()?-leftEdge()-24:194;
     capsule(x,y,w,26,'練習 '+practiceStats.hits+'安打 / '+practiceStats.hr+'本塁打',UI.gold);
-    button(isWide()?leftEdge()+12:8,isWide()?VIEW.y+477:211,isWide()?-leftEdge()-24:90,31,'終了',()=>{training=false;scene='title';},{size:13});
+    button(isWide()?leftEdge()+12:8,isWide()?VIEW.y+477:211,isWide()?-leftEdge()-24:90,31,'終了',()=>{training=false;menuStage='setup';scene='title';},{size:13});
   }
 };
 window.addEventListener('keydown',e=>{if(scene==='game'&&G&&!playerBatting()&&G.phase==='aim'&&!e.repeat&&(e.key===' '||e.key==='Enter')){e.preventDefault();G.target={zx:0,zy:0};playerThrow(0,0);}});
