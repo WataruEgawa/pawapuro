@@ -1724,14 +1724,14 @@ drawEnd=function(){
     capsule(x+20,y+18,132,27,'MATCH RESULT');
     text(win?'VICTORY':o==='lose'?'DEFEAT':'DRAW',x+hw/2,y+105,47,win?UI.gold:'#d2e7ff','center','#183970',6);
     text(win?'勝利！':o==='lose'?'試合終了':'引き分け',x+hw/2,y+156,31,'#fff','center','#183970',4);
-    chibi(x+hw/2,y+420,3.05,TEAM_ME,{id:2,arm:win?-2.5:.7,mood:win?'happy':'sad'});
+    if(!artFit(G.me.key+'-mascot',x+hw*.16,y+186,hw*.68,VIEW.h-200,false))chibi(x+hw/2,y+420,3.05,G.me,{id:2,arm:win?-2.5:.7,mood:win?'happy':'sad'});
     endContent(x+hw+22,y+110,w-hw-44);
   }else{
     heroBackdrop(0,0,W,H);
     capsule(16,16,132,27,'MATCH RESULT');
     text(win?'VICTORY':o==='lose'?'DEFEAT':'DRAW',W/2,110,52,win?UI.gold:'#d2e7ff','center','#183970',7);
     text(win?'勝利！':o==='lose'?'試合終了':'引き分け',W/2,165,33,'#fff','center','#183970',5);
-    chibi(W/2,362,2.5,TEAM_ME,{id:2,arm:win?-2.5:.7,mood:win?'happy':'sad'});
+    if(!artFit(G.me.key+'-mascot',W*.22,193,W*.56,187,false))chibi(W/2,362,2.5,G.me,{id:2,arm:win?-2.5:.7,mood:win?'happy':'sad'});
     endContent(22,390,W-44);
   }
 };
@@ -2216,7 +2216,7 @@ function loadArt(key,path){
   const im=new Image();im.decoding='async';im.src=path;ART[key]=im;
 }
 loadArt('home','assets/teams/home.jpg');loadArt('select','assets/teams/select.webp');
-CLUBS.forEach(c=>{loadArt(c.key,'assets/teams/'+c.key+'.webp');loadArt(c.key+'-banner','assets/teams/'+c.key+'-banner.webp');});
+CLUBS.forEach(c=>{loadArt(c.key,'assets/teams/'+c.key+'.webp');loadArt(c.key+'-banner','assets/teams/'+c.key+'-banner.webp');loadArt(c.key+'-mascot','assets/teams/mascots/'+c.key+'.webp');});
 function readyArt(key){const im=ART[key];return im&&im.complete&&im.naturalWidth>0?im:null;}
 function artFit(key,x,y,w,h,cover=false,crop=null){
   const im=readyArt(key);if(!im)return false;
@@ -2240,34 +2240,71 @@ function menuSky(){
  const g=ctx.createLinearGradient(x,y+h*.19,x,y+h*.81);g.addColorStop(0,'rgba(13,74,150,.82)');g.addColorStop(.8,'rgba(18,132,178,.82)');g.addColorStop(1,'rgba(32,115,70,.9)');
  ctx.fillStyle=g;ctx.fillRect(x,y+h*.22,w,h*.56);
 }
+
 function clubArt(club,part,x,y,w,h){
- const crop=part==='logo'?[0,.10,.53,.80]:[.53,.08,.47,.85];
- if(!artFit(club.key,x,y,w,h,false,crop)){
-  text(club.code,x+w/2,y+h/2,Math.min(32,w*.24),'#fff','center',club.c1,3);
+ if(part==='mascot'){
+   if(artFit(club.key+'-mascot',x,y,w,h,false))return;
+ }else if(part==='logo'){
+   if(artFit(club.key,x,y,w,h,false,[0,.10,.53,.80]))return;
  }
+ text(club.short,x+w/2,y+h/2,Math.min(20,w/Math.max(4,club.short.length)),'#fff','center',club.c1,3);
 }
-function teamCard(club,i,x,y,w,h){
- const selected=i===clubIndex;
- ctx.save();if(selected){ctx.shadowColor='#ffe252';ctx.shadowBlur=12;}
- paint(x,y,w,h,shade(club.accent,25),club.c1,15);ctx.shadowBlur=0;
- ctx.strokeStyle=selected?'#ffea71':'#c5f7ff';ctx.lineWidth=selected?4:2;rr(x,y,w,h,15);ctx.stroke();ctx.restore();
- clubArt(club,'mascot',x+5,y+5,w-10,h*.67);
- clubArt(club,'logo',x+6,y+h*.57,w-12,h*.38);
- if(selected){paint(x+8,y+h-18,w-16,22,'#ffb629','#f06413',9);text('✓ えらんだチーム',x+w/2,y+h-7,Math.min(13,w/9),'#fff','center','#a64009',2);}
- hot(x,y,w,h,()=>selectClub(i));
+function selectionBackdrop(){
+ const {x,y,w,h}=VIEW;
+ const bg=getBg('bat',CAM_BAT);
+ ctx.drawImage(bg,x,y,w,h);
+ const gr=ctx.createLinearGradient(x,y,x,y+h);
+ gr.addColorStop(0,'rgba(6,34,79,.95)');gr.addColorStop(.48,'rgba(12,69,119,.89)');gr.addColorStop(1,'rgba(6,30,64,.97)');
+ ctx.fillStyle=gr;ctx.fillRect(x,y,w,h);
+ ctx.save();ctx.strokeStyle='rgba(112,219,255,.10)';ctx.lineWidth=1;
+ for(let i=-h;i<w;i+=36){ctx.beginPath();ctx.moveTo(x+i,y);ctx.lineTo(x+i+h,y+h);ctx.stroke();}
+ ctx.restore();
+ paint(x,y,w,5,'#42d8ff','#f9b63e',0);
 }
-function detailCard(x,y,w,h){
- const club=CLUBS[clubIndex];
- paint(x,y,w,h,'#e6f8ff','#82c2f4',15);line(x,y,w,h,'#fff',15);
- const bw=w*.42;
- if(!artFit(club.key+'-banner',x+8,y+8,bw-12,h-16,false))clubArt(club,'mascot',x+8,y+5,bw-12,h-10);
- const tx=x+bw+5,tw=w-bw-12;
- text(club.name,tx+tw/2,y+h*.20,Math.min(23,tw/Math.max(8,club.name.length)*1.45),club.c1,'center','#ffffff',3);
- text('チームカラー',tx+tw/2,y+h*.43,Math.min(14,tw/12),'#17365d');
- const cw=Math.min(44,tw*.17),cy=y+h*.56;
- paint(tx+tw/2-cw-6,cy,cw,21,club.c1,club.c1,5);paint(tx+tw/2+6,cy,cw,21,club.accent,club.accent,5);
- text('×',tx+tw/2,cy+10,13,'#17365d');
- text(club.colorName,tx+tw/2,y+h*.86,Math.min(13,tw/12),'#17365d');
+function bannerChoice(club,i,x,y,w,h){
+ const chosen=i===clubIndex;
+ ctx.save();
+ if(chosen){ctx.shadowColor='#ffdc62';ctx.shadowBlur=12;}
+ paint(x-3,y-3,w+6,h+6,chosen?'#ffeaa1':'#5787b4',chosen?'#ff9c24':'#243e63',10);
+ ctx.restore();
+ ctx.save();rr(x,y,w,h,7);ctx.clip();
+ ctx.fillStyle=club.c1;ctx.fillRect(x,y,w,h);
+ if(!artFit(club.key+'-banner',x,y,w,h,false)){
+   text(club.name,x+w/2,y+h/2,Math.min(19,w/(club.name.length+1)),'#fff','center','#14284d',3);
+ }
+ ctx.restore();
+ if(chosen){
+   // Leave the banner artwork itself completely unobstructed except the tiny corner marker.
+   ellipse(x+w-6,y+6,10,10,'#ffdf69','#14284d',1.3);
+   text('✓',x+w-6,y+6,13,'#14284d');
+ }
+ hot(x-3,y-3,w+6,h+6,()=>selectClub(i));
+}
+function clubPreview(x,y,w,h,vertical){
+ const c=CLUBS[clubIndex];
+ paint(x,y,w,h,'#e8f8ff','#93c3ed',18);line(x,y,w,h,'#d4f5ff',18);
+ const ix=vertical?x+12:x+10,iy=vertical?y+46:y+13,iw=vertical?w-24:w*.44,ih=vertical?h-158:h-26;
+ ctx.save();rr(x+3,y+3,w-6,h-6,16);ctx.clip();
+ const g=ctx.createRadialGradient(ix+iw/2,iy+ih*.48,3,ix+iw/2,iy+ih*.48,Math.max(iw,ih)*.66);
+ g.addColorStop(0,'rgba(255,255,255,.94)');g.addColorStop(1,'rgba(255,255,255,0)');
+ ctx.fillStyle=g;ctx.fillRect(ix,iy,iw,ih);
+ ctx.restore();
+ clubArt(c,'mascot',ix,iy,iw,ih);
+ const tx=vertical?x+12:x+w*.47,tw=vertical?w-24:w*.51-6;
+ const ty=vertical?y+h-110:y+46;
+ if(vertical){
+   paint(x+12,y+11,w-24,30,c.c1,shade(c.c1,-36),9);
+   text('選択中のチーム',x+w/2,y+26,15,'#ffffff');
+ }else{
+   text('選択中のチーム',tx+tw/2,y+21,12,'#214b73');
+ }
+ text(c.name,tx+tw/2,ty,Math.min(23,tw/(c.name.length*.98)),c.c1,'center','#ffffff',3);
+ const sy=ty+27,cw=Math.min(42,tw*.22);
+ paint(tx+tw/2-cw-8,sy,cw,21,c.c1,c.c1,5);line(tx+tw/2-cw-8,sy,cw,21,'#fff',5);
+ paint(tx+tw/2+8,sy,cw,21,c.accent,c.accent,5);line(tx+tw/2+8,sy,cw,21,'#fff',5);
+ text('×',tx+tw/2,sy+11,14,'#214b73');
+ text(c.colorName,tx+tw/2,sy+34,Math.min(14,tw/(c.colorName.length*.94)),'#214b73');
+ text('試合中のユニフォームに反映',tx+tw/2,sy+54,Math.min(12,tw/15),'#214b73');
 }
 function drawHomeArt(){
  const {x,y,w,h}=VIEW;
@@ -2288,26 +2325,43 @@ function drawHomeArt(){
    hot(x,y,w,h*.74,()=>{menuStage='teams';});
  }
 }
+
 function drawTeamMenu(){
- menuSky();const {x,y,w,h}=VIEW;
- if(isWide()){
-   const margin=26,gap=10,cw=(w-margin*2-gap*4)/5,top=y+124,ch=205;
-   text('★ チームをえらんでね！ ★',x+w/2,y+100,23,'#fff','center','#134a9c',4);
-   CLUBS.forEach((club,i)=>teamCard(club,i,x+margin+i*(cw+gap),top,cw,ch));
-   detailCard(x+margin,y+340,w-margin*2,125);
-   button(x+22,y+h-60,160,46,'↶ もどる',()=>{menuStage='home';},{size:20});
-   button(x+w-225,y+h-60,203,46,'決定！ ›',()=>{applyClubs();menuStage='setup';},{col:UI.orange,size:24});
+ selectionBackdrop();
+ const {x,y,w,h}=VIEW,wide=isWide();
+ text('TEAM SELECT',x+w/2,y+21,12,'#91d9ff');
+ text('チームをえらんでね！',x+w/2,y+44,wide?29:25,'#fff','center','#102d58',4);
+ const footer=y+h-58;
+ if(wide){
+   const leftW=Math.round(w*.63)-27,rx=x+leftW+34,rw=w-leftW-52;
+   const gap=12,top=y+78,bh=Math.min(125,Math.floor((footer-top-29-gap*2)/3)),bw=bh*1672/941;
+   const bx=x+14+(leftW-(bw*2+gap))/2;
+   CLUBS.forEach((c,i)=>{
+     const row=Math.floor(i/2),col=i%2;
+     const cx=i===4?bx+(bw+gap)/2:bx+col*(bw+gap);
+     bannerChoice(c,i,cx,top+row*(bh+gap),bw,bh);
+   });
+   clubPreview(rx,top,rw,footer-top-13,true);
+   text('バナーをタップして選択',x+14+leftW/2,footer-13,13,'#c7e8ff');
+   button(x+22,footer,164,45,'もどる',()=>{menuStage='home';},{size:18});
+   button(x+w-225,footer,203,45,'決定！ ›',()=>{applyClubs();menuStage='setup';},{col:UI.orange,size:23});
  }else{
-   text('チームをえらんでね！',x+w/2,y+99,23,'#fff','center','#134a9c',4);
-   const cw=(w-40)/3,ch=151;
-   CLUBS.forEach((club,i)=>{const row=i<3?0:1,j=i<3?i:i-3,ox=row?x+12+cw/2:x+12;teamCard(club,i,ox+j*(cw+8),y+124+row*(ch+12),cw,ch);});
-   detailCard(x+12,y+462,w-24,161);
-   button(x+12,y+h-69,128,50,'もどる',()=>{menuStage='home';},{size:19});
-   button(x+156,y+h-69,w-168,50,'決定！ ›',()=>{applyClubs();menuStage='setup';},{col:UI.orange,size:22});
+   const gap=10,bw=(w-38-gap)/2,bh=bw*941/1672,bx=x+19,top=y+77;
+   CLUBS.forEach((c,i)=>{
+     const row=Math.floor(i/2),col=i%2;
+     const cx=i===4?bx+(bw+gap)/2:bx+col*(bw+gap);
+     bannerChoice(c,i,cx,top+row*(bh+gap),bw,bh);
+   });
+   const py=top+3*bh+2*gap+23;
+   clubPreview(x+14,py,w-28,footer-py-17,false);
+   button(x+14,footer,125,45,'もどる',()=>{menuStage='home';},{size:18});
+   button(x+153,footer,w-167,45,'決定！ ›',()=>{applyClubs();menuStage='setup';},{col:UI.orange,size:23});
  }
 }
 function drawSetup(){
- menuSky();const {x,y,w,h}=VIEW,wide=isWide();
+ selectionBackdrop();
+ text('MATCH SETUP',VIEW.x+VIEW.w/2,VIEW.y+28,13,'#91d9ff');
+ text('対戦カード・試合設定',VIEW.x+VIEW.w/2,VIEW.y+57,25,'#fff','center','#153966',4);const {x,y,w,h}=VIEW,wide=isWide();
  const me=CLUBS[clubIndex],cpu=CLUBS[opponentIndex];
  const left=wide?x+24:x+12,top=y+(wide?105:112),ww=wide?w*.48-35:w-24;
  const hh=wide?215:210;
