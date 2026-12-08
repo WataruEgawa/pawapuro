@@ -804,8 +804,10 @@ function update(dt){
     case 'field': {
       const f=G.field; f.elapsed+=dt; f.t=f.elapsed/f.dur;
       const bp = fieldBallPos(f, f.t); f.trail.push(bp); if(f.trail.length>14) f.trail.shift();
-      if(f.t>=1 && !f.applied){
+      // A home run is confirmed at the fence crossing, not at the end of the trot.
+      if(!f.applied && (f.flight.hr?f.elapsed>=f.catchTime:f.t>=1)){
         f.applied=true;
+        if(f.flight.hr){f.hrConfirmedAt=f.elapsed;f.hrTrotEnd=Math.max(f.elapsed,f.dur-.15);}
         if(!f.isOut&&!f.flight.hr){const p=proj(CAM_FIELD,f.land[0],0,f.land[2]);if(p)dust(p.x,isWide()?VIEW.y+p.y*VIEW.h/H:p.y);}
         finishLiveField(f);
       }
@@ -2249,6 +2251,13 @@ fieldBallPos=function(f,t){
  const u=clamp((elapsed-f.release)/Math.max(.01,f.throwArrival-f.release),0,1),p=V3.mix([f.pickup[0],.85,f.pickup[2]],f.throwEnd,u);
  p[1]+=Math.sin(Math.PI*u)*clamp(Math.hypot(f.throwEnd[0]-f.pickup[0],f.throwEnd[2]-f.pickup[2])*.055,.3,4.6);return p;
 };
+function visualRunnerTime(f){
+ const elapsed=Math.min(f.elapsed,f.dur);
+ if(f.hrConfirmedAt===undefined)return elapsed;
+ // Complete the remaining home-run trot during the existing 2.5-second celebration.
+ const u=clamp((f.elapsed-f.hrConfirmedAt)/2.25,0,1);
+ return Math.min(f.dur,Math.max(elapsed,lerp(f.hrConfirmedAt,f.hrTrotEnd,u)));
+}
 function finishLiveField(f){
  const bat=f.batter,oldOuts=G.outs;
  const outs=(f.airOut?1:0)+(f.outRunner?1:0);G.outs=Math.min(3,G.outs+outs);
@@ -2294,7 +2303,7 @@ drawField=function(){
     actors.push({z,draw:()=>chibiAt(cam,x,z,ft,{id:i,dx,dz,run:clamp(speed/6,0,1),glove:true,receiving,throwing,airborne:fl===f.receiver||f.airOut,poseTime:elapsed-f.catchTime-.1})});
   });
   for(const r of f.runners){
-    const elapsed=Math.min(f.elapsed,f.dur);
+    const elapsed=visualRunnerTime(f);
     if(r===f.outRunner&&elapsed>=f.throwArrival+.22)continue;
     const p=runnerPlace(r,elapsed);if(r.dest===3&&!p.moving&&elapsed>r.delay+(r.dest-r.start)*r.seconds+.12)continue;
     actors.push({z:p.z,draw:()=>chibiAt(cam,p.x,p.z,bt,{id:Math.max(0,bt.lineup.indexOf(r.player)),dx:p.dx,dz:p.dz||.001,run:p.moving?1:0})});
@@ -2302,7 +2311,12 @@ drawField=function(){
   actors.sort((a,b)=>b.z-a.z).forEach(a=>a.draw());
   const bp=fieldBallPos(f,f.t),sh=proj(cam,bp[0],0,bp[2]),p=proj(cam,...bp);
   if(!f.flight.hr||f.elapsed<f.catchTime){if(sh)ellipse(sh.x,sh.y,3.5,1.8,'rgba(0,0,0,.35)');if(p)ballSprite(p.x,p.y,clamp(p.s*.037,2.8,7));}
-  if(f.flight.hr&&f.elapsed>=f.catchTime)text('HOME RUN',W/2,210,33,'#fff1a0','center','#18375b',5);
+  if(f.hrConfirmedAt!==undefined){
+    const age=f.elapsed-f.hrConfirmedAt;
+    ctx.save();ctx.globalAlpha=Math.min(1,age/.12,Math.max(0,(2.5-age)/.35));
+    const label=f.runners.length===4?'GRAND SLAM':f.runners.length===1?'SOLO HOME RUN':f.runners.length+'-RUN HOME RUN';
+    text(label,W/2,210,32,'#fff1a0','center','#18375b',5);ctx.restore();
+  }
   ctx.restore();
 };
 // On small screens keep batters and contact inside the central broadcast viewport.
@@ -2715,7 +2729,7 @@ function liveMiniLayout(){
 }
 function drawLiveMinimap(f){
  const l=liveMiniLayout(),{x,y,w,h}=l;
- const elapsed=Math.min(f.elapsed,f.dur),ball=fieldBallPos(f,f.t);
+ const elapsed=Math.min(f.elapsed,f.dur),runnerElapsed=visualRunnerTime(f),ball=fieldBallPos(f,f.t);
  const validBall=!f.flight.hr||f.elapsed<f.catchTime;
  const worldMaxX=Math.max(89,Math.abs(ball[0])+5,Math.abs(f.pickup[0])+5);
  const worldMaxZ=Math.max(127,ball[2]+5,f.pickup[2]+5);
@@ -2741,8 +2755,8 @@ function drawLiveMinimap(f){
  f.fielders.forEach(fl=>{const q=fieldActorAt(fl,elapsed),p=map(q.x,q.z);ellipse(p.x,p.y,2.6,2.6,'rgba(20,20,20,.7)','#bcbcbc',1);});
  for(const r of f.runners){
   if(r===f.outRunner&&elapsed>=f.throwArrival+.22)continue;
-  const q=runnerPlace(r,elapsed);
-  if(r.dest===3&&!q.moving&&elapsed>r.delay+(r.dest-r.start)*r.seconds+.12)continue;
+  const q=runnerPlace(r,runnerElapsed);
+  if(r.dest===3&&!q.moving&&runnerElapsed>r.delay+(r.dest-r.start)*r.seconds+.12)continue;
   const p=map(q.x,q.z);
   if(q.moving&&r.dest>=0){const t=bags[r.dest];ctx.save();ctx.setLineDash([2,3]);ctx.strokeStyle='rgba(255,255,255,.62)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(t.x,t.y);ctx.stroke();ctx.restore();}
   ellipse(p.x,p.y,4.5,4.5,'#e7e7e7','#161616',1.1);
