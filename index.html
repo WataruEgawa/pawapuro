@@ -2560,7 +2560,7 @@ function startSteal(i){
  const pitchTime=clamp(pitch.dur||.53,.38,.88)+.68;
  const distance=Math.hypot(BASES_W[i+1][0],BASES_W[i+1][1]);
  const jump=offense&&G.phase==='windup'?clamp(1-Math.abs(G.timer-.42)/.42,0,1)*.24:0;
- const runTime=clamp(runnerSeconds(p)-1.22-jump+rnd(-.28,.28),2.40,3.45);
+ const runTime=clamp(runnerSeconds(p)-.64-jump+rnd(-.34,.34),2.65,3.85);
  const popTime=.24+rnd(.02,.16),flightTime=distance/27;
  const attempt={i,runner:p,offense,pitch,pitchTime,runTime,popTime,flightTime,throwAt:offense?pitchTime+popTime:null,done:false};
  G.stealAttempts=G.stealAttempts||[];G.stealAttempts.push({runner:p,base:i});
