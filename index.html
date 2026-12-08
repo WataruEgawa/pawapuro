@@ -804,7 +804,7 @@ function update(dt){
       const bp = fieldBallPos(f, f.t); f.trail.push(bp); if(f.trail.length>14) f.trail.shift();
       if(f.t>=1 && !f.applied){
         f.applied=true;
-        if(!f.isOut&&!f.flight.hr&&f.liveCam){const p=proj(f.liveCam,f.land[0],0,f.land[2]),l=liveFieldLayout();if(p)dust(l.x+p.x,l.y+p.y);}
+        if(!f.isOut&&!f.flight.hr){const p=proj(CAM_FIELD,f.land[0],0,f.land[2]);if(p)dust(p.x,isWide()?VIEW.y+p.y*VIEW.h/H:p.y);}
         finishLiveField(f);
       }
       break; }
@@ -2277,12 +2277,10 @@ function finishLiveField(f){
 }
 function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&(f.elapsed||0)<(playerBatting()?Math.min(2.8,f.airOut?f.catchTime+.20:2.8):Math.max(.2,f.release-.04));}
 drawField=function(){
-  const f=G.field,layout=liveFieldLayout(),cam=liveFieldCamera(f,layout);
-  ctx.save();ctx.translate(layout.x,layout.y);
-  ctx.beginPath();ctx.rect(0,0,layout.w,layout.h);ctx.clip();
-  ctx.drawImage(f.liveBg,0,0,layout.w,layout.h);
-  const bt=battingTeam(),ft=fieldingTeam(),actors=[],runnerMarks=[];
-  drawLiveBases(f,cam);
+  const f=G.field,cam=CAM_FIELD;
+  ctx.save();if(isWide()){ctx.translate(0,VIEW.y);ctx.scale(1,VIEW.h/H);}
+  ctx.drawImage(getBg(cam.key,cam),0,0,W,H);
+  const bt=battingTeam(),ft=fieldingTeam(),actors=[];
   f.fielders.forEach((fl,i)=>{
     const elapsed=f.elapsed,m=fieldActorAt(fl,elapsed),{x,z,speed}=m;
     const ball=fieldBallPos(f,f.t),moving=speed>.25;
@@ -2298,16 +2296,11 @@ drawField=function(){
     if(r===f.outRunner&&elapsed>=f.throwArrival+.22)continue;
     const p=runnerPlace(r,elapsed);if(r.dest===3&&!p.moving&&elapsed>r.delay+(r.dest-r.start)*r.seconds+.12)continue;
     actors.push({z:p.z,draw:()=>chibiAt(cam,p.x,p.z,bt,{id:Math.max(0,bt.lineup.indexOf(r.player)),dx:p.dx,dz:p.dz||.001,run:p.moving?1:0})});
-    runnerMarks.push({r,p});
   }
   actors.sort((a,b)=>b.z-a.z).forEach(a=>a.draw());
   const bp=fieldBallPos(f,f.t),sh=proj(cam,bp[0],0,bp[2]),p=proj(cam,...bp);
-  for(const mark of runnerMarks)drawRunnerMarker(f,cam,mark,bt);
-  if(!f.flight.hr||f.elapsed<f.catchTime){
-    if(sh)ellipse(sh.x,sh.y,4,2.5,'rgba(0,0,0,.45)');
-    if(p)drawTrackedBall(f,cam,p,sh,layout);
-  }
-  if(f.flight.hr&&f.elapsed>=f.catchTime)text('HOME RUN',layout.w/2,layout.h*.34,33,'#fff1a0','center','#18375b',5);
+  if(!f.flight.hr||f.elapsed<f.catchTime){if(sh)ellipse(sh.x,sh.y,3.5,1.8,'rgba(0,0,0,.35)');if(p)ballSprite(p.x,p.y,clamp(p.s*.037,2.8,7));}
+  if(f.flight.hr&&f.elapsed>=f.catchTime)text('HOME RUN',W/2,210,33,'#fff1a0','center','#18375b',5);
   ctx.restore();
 };
 // On small screens keep batters and contact inside the central broadcast viewport.
@@ -2664,7 +2657,7 @@ drawGame=function(){
  const {x,y,w,h}=VIEW,wide=isWide();
  if(!homeConfirmOpen){
   const live=!!G.field&&['field','fieldres','result'].includes(G.phase);
-  const bx=wide?x+w-164:x+w-111,by=wide?y+h-44:live?y+78:y+209;
+  const bx=wide?x+w-164:x+w-111,by=wide?y+h-44:live?y+70:y+209;
   button(bx,by,wide?101:103,31,'⌂ ホーム',openHomeConfirm,{col:'#315582',size:14});
   return;
  }
@@ -2692,92 +2685,61 @@ window.addEventListener('keydown',e=>{
  if(homeConfirmOpen){e.preventDefault();e.stopImmediatePropagation();}
 },true);
 
-/* Tactical broadcast camera: frame the complete play, never just the ball. */
-function liveFieldLayout(){
+/* Monochrome, translucent overhead inset. Main camera remains the original broadcast view. */
+function liveMiniLayout(){
  const {x,y,w,h}=VIEW;
- if(isWide())return {x:8,y:y+76,w:Math.floor(x+w-16),h:h-132};
- return {x:x+6,y:y+115,w:w-12,h:h-249};
-}
-function liveFieldCamera(f,layout){
- const key=layout.w+'x'+layout.h;
- if(f.liveCam&&f.liveKey===key)return f.liveCam;
- // Include the whole predicted ball path, all bags, the chasing fielder and return arc.
- const points=BASES_W.map(([x,z])=>[x,0,z]);
- points.push([0,1.4,0],[f.chaser.x0,1.4,f.chaser.z0],[f.pickup[0],Math.max(1.4,f.pickup[1]),f.pickup[2]]);
- for(const p of f.path)points.push(p);
- // All throw destinations are included, so changing the target never forces a camera jump.
- for(const [x,z] of BASES_W){
-  points.push([(x+f.pickup[0])/2,5,(z+f.pickup[2])/2]);
-  points.push([x,1.8,z]);
+ if(isWide()){
+  const rw=rightEdge()-W-24;
+  return {x:W+12,y:y+157,w:Math.min(rw,188),h:Math.min(172,h-220)};
  }
- const minX=Math.min(...points.map(p=>p[0])),maxX=Math.max(...points.map(p=>p[0]));
- const minZ=Math.min(...points.map(p=>p[2])),maxZ=Math.max(...points.map(p=>p[2]));
- const cx=(minX+maxX)/2,cz=(minZ+maxZ)/2;
- // High angle, nearly orthographic, preserving the relative distances between bases.
- const cam=makeCam([cx,215,cz-105],[cx,0,cz],1,0,0);
- const p=points.map(v=>proj(cam,...v)).filter(Boolean);
- const lx=Math.min(...p.map(v=>v.x)),rx=Math.max(...p.map(v=>v.x));
- const ty=Math.min(...p.map(v=>v.y)),by=Math.max(...p.map(v=>v.y));
- const padX=Math.min(44,layout.w*.11),padY=Math.min(49,layout.h*.13);
- cam.f=Math.min((layout.w-2*padX)/Math.max(.13,rx-lx),(layout.h-2*padY)/Math.max(.13,by-ty),2200);
- cam.cx=layout.w/2-(lx+rx)*cam.f/2;cam.cy=layout.h/2-(ty+by)*cam.f/2;
- const oc=document.createElement('canvas');const d=1.5;
- oc.width=Math.ceil(layout.w*d);oc.height=Math.ceil(layout.h*d);
- const bg=oc.getContext('2d');bg.scale(d,d);drawWorld(bg,cam,layout.w,layout.h);
- f.liveKey=key;f.liveCam=cam;f.liveBg=oc;return cam;
+ return {x:x+8,y:y+79,w:132,h:147};
 }
-function drawLiveBases(f,cam){
- BASES_W.forEach(([x,z],i)=>{
-  const p=proj(cam,x,.06,z);if(!p)return;
-  const target=!f.flight.hr&&i===f.throwBase;
-  if(target){ellipse(p.x,p.y,14,10,'rgba(255,213,75,.24)','#ffe05b',2);}
-  shape([[p.x,p.y-4],[p.x+5,p.y],[p.x,p.y+4],[p.x-5,p.y]],'#fff','#64716c',1);
-  const labelY=p.y+(i===3?15:13);
-  text(BASE_NAMES[i],p.x,labelY,11,target?'#ffe05b':'#fff','center','#173629',3);
+function drawLiveMinimap(f){
+ const l=liveMiniLayout(),{x,y,w,h}=l;
+ const elapsed=Math.min(f.elapsed,f.dur),ball=fieldBallPos(f,f.t);
+ const validBall=!f.flight.hr||f.elapsed<f.catchTime;
+ const worldMaxX=Math.max(89,Math.abs(ball[0])+5,Math.abs(f.pickup[0])+5);
+ const worldMaxZ=Math.max(127,ball[2]+5,f.pickup[2]+5);
+ const scale=Math.min((w-16)/(2*worldMaxX),(h-31)/(worldMaxZ+9));
+ const cx=x+w/2,cy=y+h-12;
+ const map=(wx,wz)=>({x:cx+wx*scale,y:cy-wz*scale});
+ ctx.save();rr(x,y,w,h,9);ctx.clip();
+ ctx.fillStyle='rgba(9,12,16,.48)';ctx.fillRect(x,y,w,h);
+ ctx.strokeStyle='rgba(255,255,255,.36)';ctx.lineWidth=1;rr(x+.5,y+.5,w-1,h-1,9);ctx.stroke();
+ text('FIELD MAP',x+w/2,y+10,9,'rgba(255,255,255,.85)','center','#15191e',1);
+ const home=map(0,0);
+ const fence=[];for(let i=0;i<=36;i++){const a=-Math.PI/4+i*Math.PI/72,R=fenceR(a);fence.push(map(Math.sin(a)*R,Math.cos(a)*R));}
+ ctx.beginPath();ctx.moveTo(home.x,home.y);fence.forEach(p=>ctx.lineTo(p.x,p.y));ctx.closePath();
+ ctx.fillStyle='rgba(255,255,255,.07)';ctx.fill();ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1;ctx.stroke();
+ const bags=BASES_W.map(([wx,wz])=>map(wx,wz));
+ ctx.beginPath();bags.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.strokeStyle='rgba(255,255,255,.52)';ctx.stroke();
+ const mound=map(0,18.44);ellipse(mound.x,mound.y,2.2,2.2,'rgba(255,255,255,.2)');
+ bags.forEach((p,i)=>{
+  if(!f.flight.hr&&i===f.throwBase)ellipse(p.x,p.y,6,6,'rgba(255,255,255,.12)','#fff',1.3);
+  shape([[p.x,p.y-2.6],[p.x+2.6,p.y],[p.x,p.y+2.6],[p.x-2.6,p.y]],'#d7d7d7','#272727',.6);
  });
-}
-function drawRunnerMarker(f,cam,mark,team){
- const {r,p}=mark,q=proj(cam,p.x,0,p.z);if(!q)return;
- // Marker remains readable even when characters are very small in the wide shot.
- const n=r.start===-1?'打':String(r.start+1);
- const dest=BASES_W[r.dest<0?0:r.dest];
- if(p.moving&&r.dest>=0){
-  const t=proj(cam,dest[0],0,dest[1]);
-  if(t){ctx.save();ctx.strokeStyle='rgba(255,232,137,.55)';ctx.lineWidth=1.4;ctx.setLineDash([3,5]);ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(t.x,t.y);ctx.stroke();ctx.restore();}
+ // Fielders are hollow gray dots; runners are numbered white disks.
+ f.fielders.forEach(fl=>{const q=fieldActorAt(fl,elapsed),p=map(q.x,q.z);ellipse(p.x,p.y,2.6,2.6,'rgba(20,20,20,.7)','#bcbcbc',1);});
+ for(const r of f.runners){
+  if(r===f.outRunner&&elapsed>=f.throwArrival+.22)continue;
+  const q=runnerPlace(r,elapsed);
+  if(r.dest===3&&!q.moving&&elapsed>r.delay+(r.dest-r.start)*r.seconds+.12)continue;
+  const p=map(q.x,q.z);
+  if(q.moving&&r.dest>=0){const t=bags[r.dest];ctx.save();ctx.setLineDash([2,3]);ctx.strokeStyle='rgba(255,255,255,.62)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(t.x,t.y);ctx.stroke();ctx.restore();}
+  ellipse(p.x,p.y,4.5,4.5,'#e7e7e7','#161616',1.1);
+  text(r.start===-1?'B':String(r.start+1),p.x,p.y+.2,6.5,'#151515');
  }
- ellipse(q.x,q.y,7,4,'rgba(255,224,91,.2)','#ffe05b',1.5);
- const yy=q.y-Math.max(13,q.s*1.35);
- ellipse(q.x,yy,8,8,team.c1,'#ffe05b',1.7);
- text(n,q.x,yy+.3,10,'#fff','center','#142849',2);
+ if(validBall){
+  const p=map(ball[0],ball[2]);
+  if(f.throwEnd&&f.elapsed>=f.release&&f.elapsed<f.throwArrival){const t=map(f.throwEnd[0],f.throwEnd[2]);ctx.save();ctx.setLineDash([3,3]);ctx.strokeStyle='#dedede';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(t.x,t.y);ctx.stroke();ctx.restore();}
+  ellipse(p.x,p.y,6,6,'rgba(255,255,255,.12)','#fff',1.3);ellipse(p.x,p.y,2.2,2.2,'#fff','#101010',.6);
+ }
+ ctx.restore();
 }
-function drawTrackedBall(f,cam,p,sh,layout){
- if(sh&&Math.abs(p.y-sh.y)>5){ctx.save();ctx.strokeStyle='rgba(255,255,255,.46)';ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(sh.x,sh.y);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.restore();}
- const r=4.8;
- ellipse(p.x,p.y,9,9,'rgba(255,255,255,.15)','#fff',1.2);
- ballSprite(p.x,p.y,r);
- const lx=clamp(p.x+13,15,layout.w-33),ly=clamp(p.y-12,11,layout.h-11);
- text('ボール',lx,ly,10,'#fff','left','#192e40',3);
-}
-const drawHUDLiteBeforeLiveCamera=drawHUDLite;
+const drawHUDLiteBeforeMini=drawHUDLite;
 drawHUDLite=function(){
- const f=G.field;
- if(!f){drawHUDLiteBeforeLiveCamera();return;}
- const {x,y,w,h}=VIEW,wide=isWide(),layout=liveFieldLayout();
- // Keep controls outside the play area instead of obscuring home plate or runners.
- if(wide){
-  ctx.fillStyle='#102746';ctx.fillRect(x,y,-x+8,h);ctx.fillRect(8,y,layout.w,76);ctx.fillRect(8,layout.y+layout.h,layout.w,h-76-layout.h);
-  const rail=-x-24;modeTag(x+12,y+10,rail);
-  scoreBox(x+12,y+53,rail,54);counts(x+12,y+115,rail,72);
-  text(G.inning+'回'+(G.half==='top'?'表':'裏'),layout.x+15,y+21,16,'#fff','left');
-  text('走塁・守備カメラ',layout.x+15,y+47,12,'#a9d7f6','left');
- }else{
-  ctx.fillStyle='#102746';ctx.fillRect(x,y,w,115);ctx.fillRect(x,layout.y+layout.h,w,h-115-layout.h);
-  scoreBox(x+8,y+8,258,54);counts(x+274,y+8,138,72);
-  modeTag(x+8,y+72,160);
- }
- const lx=wide?layout.x+layout.w-13:x+280,ly=wide?y+20:y+94;
- if(wide)text('● ボール   ◆ 走者   ◎ 返球先',lx,ly,12,'#ffe5a2','right');
- else text('● ボール  ◆ 走者',lx,ly,11,'#ffe5a2','right');
+ drawHUDLiteBeforeMini();
+ if(G.field)drawLiveMinimap(G.field);
 };
 
 requestAnimationFrame(loop);
