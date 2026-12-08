@@ -2215,7 +2215,7 @@ function loadArt(key,path){
   if(typeof Image==='undefined')return;
   const im=new Image();im.decoding='async';im.src=path;ART[key]=im;
 }
-loadArt('home','assets/teams/home.jpg');loadArt('select','assets/teams/select.webp');
+loadArt('home','assets/teams/home.jpg');loadArt('home-portrait','assets/teams/home-portrait.webp');loadArt('select','assets/teams/select.webp');
 CLUBS.forEach(c=>{loadArt(c.key,'assets/teams/'+c.key+'.webp');loadArt(c.key+'-banner','assets/teams/'+c.key+'-banner.webp');loadArt(c.key+'-mascot','assets/teams/mascots/'+c.key+'.webp');});
 function readyArt(key){const im=ART[key];return im&&im.complete&&im.naturalWidth>0?im:null;}
 function artFit(key,x,y,w,h,cover=false,crop=null){
@@ -2313,6 +2313,9 @@ function drawHomeArt(){
    // Fit, rather than stretch, so the approved illustration remains intact.
    artFit('home',x,y,w,h,false);
    if(!readyArt('home'))text('ぽてぽて☆ベースボール',x+w/2,y+h*.42,42,'#fff','center','#103b7c',6);
+   hot(x,y,w,h,()=>{menuStage='teams';});
+ }else if(readyArt('home-portrait')){
+   artFit('home-portrait',x,y,w,h,false);
    hot(x,y,w,h,()=>{menuStage='teams';});
  }else{
    paint(x,y,w,h,'#21a9ff','#144889',0);
