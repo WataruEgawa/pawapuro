@@ -487,13 +487,14 @@ function applyResult(res){
   showResult(finalRes, runs, good);
   return finalRes;
 }
-function showResult(res, runs, good){
+function showResult(res, runs, good, alreadyAnnounced=false){
   G.phase='result'; G.timer=0;
   G.msg = RES_TEXT[res] || res;
   G.resGood = good; G.resKind = res;
   const big = res==='hr';
-  popups.push({text:G.msg, x:W/2, y:300, t:0, life:1.8, size: big?54:40, col: good? (big?'#ffe14d':'#ffffff') : '#9fd4ff', stroke: good?'#e8381f':'#123a7a'});
+  if(!alreadyAnnounced)popups.push({text:G.msg, x:W/2, y:300, t:0, life:1.8, size: big?54:40, col: good? (big?'#ffe14d':'#ffffff') : '#9fd4ff', stroke: good?'#e8381f':'#123a7a'});
   if(runs>0) popups.push({text:`+${runs}点`, x:W/2, y:360, t:-0.3, life:1.6, size:30, col:'#fff', stroke:'#1a8f3a'});
+  if(alreadyAnnounced)return;
   if(good){ if(big){ SFX.fanfare(); SFX.cheer(2.5); confetti(140); shake=14; vib([60,40,120]); } else { SFX.cheer(1.2); confetti(res==='strikeout'?50:25);} }
   else { if(big){ SFX.sad(); shake=10; } else SFX.ooh(); }
 }
@@ -531,26 +532,33 @@ function beginPitch(){
     G.phase='aim'; G.timer=0; G.ball=null;
   }
 }
+// CPU judges the pitch independently of the true strike zone and can miss in two dimensions.
+function cpuReadPitch(b,bat,D,balls,strikes){
+ const skill=clamp(D.cpuBat,.55,1.15),two=strikes===2;
+ const brk=Math.hypot(PITCHES[b.type].bx,PITCHES[b.type].by);
+ const edge=Math.max(Math.abs(b.zx),Math.abs(b.zy));
+ if(b.hbp||edge>2.25)return null;
+ const readError=clamp(.25+(1-skill)*.38+brk*.035,.19,.55);
+ const perceived=Math.max(Math.abs(b.zx+gauss()*readError),Math.abs(b.zy+gauss()*readError));
+ const zone=perceived<=1.10;
+ let swingP=zone?(two?.88:.70)+(perceived<.55?.09:0):(two?.34:.17)*Math.exp(-Math.max(0,perceived-1.1)*2.5);
+ if(!zone&&balls===3)swingP*=.48;
+ if(!b.inZone&&edge>1.65)swingP*=.55;
+ if(Math.random()>=clamp(swingP,.015,.95))return null;
+ const speed=Math.max(0,(b.spd-125)/40);
+ const corner=Math.max(0,edge-.45);
+ const aimSigma=clamp(.47+(1-skill)*.66+brk*.055+corner*.17+speed*.13+(b.inZone?0:.20)-(bat.meet-.65)*.24,.38,1.18);
+ const timingSigma=clamp(.058+(1-skill)*.083+brk*.006+speed*.022+(b.inZone?0:.013),.042,.15);
+ const dx=gauss()*aimSigma,dy=gauss()*aimSigma;
+ const d=Math.hypot(dx,dy),dt=gauss()*timingSigma;
+ return {dt,d,ang:dy,dx,dy};
+}
 function playerThrow(tx,ty){
   const p = G.me.pitcher;
   const wob = 0.065 + (1-p.stamina)*0.27;
   G.ball = createPitch(G.selPitch, tx, ty, p.maxSpd*(0.88+0.12*p.stamina), wob);
   p.stamina = Math.max(0.15, p.stamina - 0.012 - (G.selPitch==='フォーク'?0.004:0));
-  const b = G.ball, bat = curBatter(), D=G.D;
-  const inZ = b.inZone;
-  let swingP = inZ ? (G.strikes===2?0.88:0.68) : (G.strikes===2?0.42:0.22);
-  if(!inZ && (b.type==='フォーク'||b.type==='スライダー')) swingP += 0.12;
-  if(G.balls===3 && G.strikes<2 && !inZ) swingP*=0.5;
-  if(b.hbp || b.zx < -1.5) swingP = 0;
-  if(Math.random()<swingP){
-    const edge = Math.max(Math.abs(b.zx),Math.abs(b.zy));
-    const brkMag = Math.hypot(PITCHES[b.type].bx, PITCHES[b.type].by);
-    const skill = D.cpuBat*(0.55+0.6*bat.meet) - (b.spd-130)/90 - brkMag*0.08 - Math.max(0,edge-0.6)*0.45 - (inZ?0:0.25);
-    const dt = gauss()*clamp(0.11-skill*0.07, 0.025, 0.14);
-    const d = clamp(Math.abs(gauss())*clamp(0.95-skill*0.55,0.25,1.2), 0, 2);
-    const ang = gauss()*0.5 + 0.05;
-    G.cpuSwing = {dt, d, ang};
-  }
+  G.cpuSwing=cpuReadPitch(G.ball,curBatter(),G.D,G.balls,G.strikes);
   G.phase='windup'; G.timer=0; G.pitchAnim=0;
 }
 function judgeNoSwing(){
@@ -559,7 +567,7 @@ function judgeNoSwing(){
   if(b.inZone){
     G.strikes++;
     if(G.strikes>=3){ G.strikes=0; applyResult('strikeout'); return; }
-    callout('ストライク！', '#ffe14d');
+    callout(playerBatting()?'ストライク！':'見逃しストライク！', '#ffe14d');
   } else {
     G.balls++;
     if(G.balls>=4){ G.balls=0; applyResult('walk'); return; }
@@ -590,7 +598,7 @@ function foul(){
 }
 function timingCall(dt){ if(!playerBatting()) return; popups.push({text: dt<0?'はやい！':'おそい！', x:ZC.x, y:ZC.y+ZC.hh+40, t:0, life:0.8, size:20, col:'#fff', stroke:'#123a7a'}); }
 function resolveContact(dt, dx, dy, d, isPlayer, mode='meet'){
-  const win = isPlayer ? 0.15*G.D.win*(mode==='power'?0.85:1) : 0.10;
+  const win = isPlayer ? 0.15*G.D.win*(mode==='power'?0.85:1) : 0.115;
   const ad = Math.abs(dt);
   if(d > 1.0){ strikeSwingMiss(); return; }
   if(ad > win*1.8){ strikeSwingMiss(); timingCall(dt); return; }
@@ -777,10 +785,10 @@ function update(dt){
     case 'pitch': {
       const b=G.ball; b.t += dt/b.dur;
       if(!playerBatting() && G.cpuSwing && !G.cpuSwing.done){
-        if(!G.cpuSwing.anim && b.t >= 1 + G.cpuSwing.dt/b.dur - 0.15){ G.cpuSwing.anim=true; G.practice=false; G.batAnim=0.001; }
+        if(!G.cpuSwing.anim && b.t >= clamp(1+G.cpuSwing.dt/b.dur-.17,.35,.94)){ G.cpuSwing.anim=true; G.practice=false; G.batAnim=0.001; }
         if(b.t >= 1){
           G.cpuSwing.done=true;
-          const cs=G.cpuSwing; const dy = clamp(cs.ang,-cs.d,cs.d); const dx = Math.sqrt(Math.max(0,cs.d*cs.d-dy*dy));
+          const cs=G.cpuSwing; const dy=cs.dy,dx=cs.dx;
           G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
           resolveContact(cs.dt, dx, dy, cs.d, false);
           break;
@@ -795,17 +803,18 @@ function update(dt){
         if(G.swing) strikeSwingMiss(); else hitByPitch();
         break;
       }
-      if(b.t>=1.24){
+      if(b.t>=(playerBatting()?1.17:1.0)){
         G.lastPitchInfo = `${b.spd}km/h ${b.type}`;
         if(G.swing) strikeSwingMiss(); else judgeNoSwing();
       }
       break; }
-    case 'after': if(G.timer>0.9){ G.phase='ready'; G.timer=0; } break;
+    case 'after': if(G.timer>0.65){ G.phase='ready'; G.timer=0; } break;
     case 'field': {
       const f=G.field; f.elapsed+=dt; f.t=f.elapsed/f.dur;
       const bp = fieldBallPos(f, f.t); f.trail.push(bp); if(f.trail.length>14) f.trail.shift();
-      // A home run is confirmed at the fence crossing, not at the end of the trot.
-      if(!f.applied && (f.flight.hr?f.elapsed>=f.catchTime:f.t>=1)){
+      // Announce and count outs at the actual catch/throw, without ending live runners early.
+      if(!f.flight.hr&&!f.applied)judgeLiveField(f);
+      if(!f.applied && (f.flight.hr?f.elapsed>=f.catchTime:livePlayComplete(f))){
         f.applied=true;
         if(f.flight.hr){f.hrConfirmedAt=f.elapsed;f.hrTrotEnd=Math.max(f.elapsed,f.dur-.15);}
         if(!f.isOut&&!f.flight.hr){const p=proj(CAM_FIELD,f.land[0],0,f.land[2]);if(p)dust(p.x,isWide()?VIEW.y+p.y*VIEW.h/H:p.y);}
@@ -815,7 +824,7 @@ function update(dt){
     case 'fieldres': case 'result':
       if(G.hbp) G.hbp.t += dt;
       if(G.field){ G.field.elapsed+=dt; G.field.t=G.field.elapsed/G.field.dur; const bp=fieldBallPos(G.field,G.field.t); G.field.trail.push(bp); if(G.field.trail.length>14) G.field.trail.shift(); }
-      if(G.timer>(G.resKind==='hr'?2.5:1.35)){ G.field=null; afterResult(); }
+      if(G.timer>(G.resKind==='hr'?2.5:G.field?.outAnnounced?1.05:1.15)){ G.field=null; afterResult(); }
       break;
     case 'change': if(G.timer>1.4) changeSides(); break;
   }
@@ -2259,8 +2268,8 @@ function visualRunnerTime(f){
  return Math.min(f.dur,Math.max(elapsed,lerp(f.hrConfirmedAt,f.hrTrotEnd,u)));
 }
 function finishLiveField(f){
- const bat=f.batter,oldOuts=G.outs;
- const outs=(f.airOut?1:0)+(f.outRunner?1:0);G.outs=Math.min(3,G.outs+outs);
+ const bat=f.batter,oldOuts=f.outsBefore;
+ const outs=(f.airOut?1:0)+(f.outRunner?1:0);G.outs=Math.min(3,oldOuts+outs);
  let runs=0,res='single',batterRun=f.runners.find(r=>r.start===-1);
  const next=[null,null,null];
  if(f.flight.hr){res='hr';runs=f.runners.length;}
@@ -2284,9 +2293,49 @@ function finishLiveField(f){
  if(res!=='sacfly')bat.ab++;if(hit){bat.h++;G.hits[playerBatting()?'p':'c']++;}
  if(res==='hr')bat.hr++;bat.rbi+=runs;addRun(runs);
  if(training){practiceStats.pitches++;if(hit){practiceStats.hits++;practiceStats.streak++;practiceStats.best=Math.max(practiceStats.best,practiceStats.streak);if(res==='hr')practiceStats.hr++;}else practiceStats.streak=0;}
- RES_TEXT.fc='野手選択';showResult(res,runs,playerBatting()?hit||runs>0:outs>0);G.phase='fieldres';
+ RES_TEXT.fc='野手選択';
+ const announced=!!f.outAnnounced&&(res==='groundout'||res==='lineout'||res==='flyout'||res==='popout'||res==='dp'||res==='fc');
+ showResult(res,runs,playerBatting()?hit||runs>0:outs>0,announced);G.phase='fieldres';
 }
-function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&(f.elapsed||0)<(playerBatting()?Math.min(2.8,f.airOut?f.catchTime+.20:2.8):Math.max(.2,f.release-.04));}
+function announceLiveOut(f,label){
+ f.outAnnounced=(f.outAnnounced||0)+1;
+ G.outs=Math.min(3,f.outsBefore+f.outAnnounced);
+ const good=!playerBatting();
+ popups.push({text:label,x:W/2,y:286,t:0,life:1.15,size:36,col:good?'#ffe14d':'#d5e9ff',stroke:good?'#174f85':'#203b61'});
+ SFX.mitt();if(good)SFX.cheer(.65);else SFX.ooh();
+ if(G.outs>=3)f.deadAt=f.elapsed;
+}
+function judgeLiveField(f){
+ const now=f.elapsed;
+ if(f.airOut&&!f.catchJudged&&now>=f.catchTime){
+  f.catchJudged=true;announceLiveOut(f,'捕球！ アウト');
+ }
+ if(G.outs>=3)return;
+ if(!f.throwJudged&&now>=f.throwArrival){
+  f.throwJudged=true;
+  if(f.outRunner){announceLiveOut(f,f.airOut?'タッチアウト！':BASE_NAMES[f.outBase]+' アウト！');}
+  else if(f.runners.some(r=>r.start<f.throwBase&&r.dest>=f.throwBase)){
+   popups.push({text:BASE_NAMES[f.throwBase]+' セーフ！',x:W/2,y:286,t:0,life:1.05,size:32,col:'#fff3c7',stroke:'#215a42'});
+   SFX.mitt();
+  }
+ }
+}
+function livePlayComplete(f){
+ if(f.deadAt!==undefined)return true;
+ const now=f.elapsed;
+ if(f.airOut&&f.catchJudged){
+  const advancing=f.runners.some(r=>r.dest>r.start);
+  if(!advancing){
+   const canTag=playerBatting()&&f.outsBefore<2&&!!f.initialBases[2];
+   return now>=f.catchTime+(canTag?.22:0);
+  }
+ }
+ if(now<f.catchTime)return false;
+ const activeRunners=f.runners.filter(r=>r!==f.outRunner&&r.dest>r.start);
+ const last=activeRunners.reduce((v,r)=>Math.max(v,r.delay+(r.dest-r.start)*r.seconds),f.catchTime);
+ return now>=Math.max(f.throwArrival,last);
+}
+function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&!f.throwJudged&&f.deadAt===undefined&&(f.elapsed||0)<(playerBatting()?Math.min(f.throwArrival,2.8,f.airOut?f.catchTime+.20:2.8):Math.max(.2,f.release-.04));}
 drawField=function(){
   const f=G.field,cam=CAM_FIELD;
   ctx.save();if(isWide()){ctx.translate(0,VIEW.y);ctx.scale(1,VIEW.h/H);}
@@ -2631,7 +2680,7 @@ update=function(dt){
  const q=G.steal;
  if(q.throwAt===null&&G.timer>q.pitchTime+.90)q.throwAt=G.timer;
  const arrival=q.throwAt===null?Infinity:q.throwAt+q.flightTime;
- if(G.timer>=Math.max(q.runTime,arrival)+.20&&!q.done)finishSteal(q,q.runTime<=arrival+.04);
+ if(G.timer>=Math.min(q.runTime,arrival)+.04&&!q.done)finishSteal(q,q.runTime<=arrival+.04);
 };
 function drawStealPlay(){
  const q=G.steal,{x,y,w,h}=VIEW;
