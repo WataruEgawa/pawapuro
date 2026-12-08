@@ -2153,8 +2153,9 @@ function runnerPlace(r,elapsed){
  return {x:lerp(a[0],b[0],u),z:lerp(a[1],b[1],u),dx:b[0]-a[0],dz:b[1]-a[1],moving:elapsed>=r.delay&&pos<r.dest-.001};
 }
 function planField(f,mode=f.runMode,base=f.throwBase){
- const now=f.elapsed||0;f.runMode=mode;f.throwBase=base;
+ const now=f.elapsed||0,keepThrow=f.throwEnd&&base===f.throwBase;f.runMode=mode;f.throwBase=base;
  const from=f.pickup, to=BASES_W[base],dist=Math.hypot(to[0]-from[0],to[1]-from[2]);
+ if(!keepThrow){
  f.release=f.catchTime+.40;f.throwArrival=f.release+Math.max(.16,dist/29);
  if(f.flight.hr){f.release=f.throwArrival=f.catchTime;}
  f.throwEnd=f.flight.hr?null:[to[0],.89,to[1]];
@@ -2168,6 +2169,7 @@ function planField(f,mode=f.runMode,base=f.throwBase){
      fieldMove(f.receiver,to[0],to[1],Math.max(.2,now),f.throwArrival-.08,cur);
    }
  }
+ }
  const firstReturn=f.catchTime+.4+Math.hypot(from[0]-19.4,from[2]-19.4)/29;
  const autoSteps=firstReturn>10?3:firstReturn>7.6?2:1;
  let steps=mode==='hold'?1:mode==='go'?Math.min(3,autoSteps+1):autoSteps;
@@ -2178,6 +2180,7 @@ function planField(f,mode=f.runMode,base=f.throwBase){
   let dest=i,delay=.18;
   if(f.flight.hr)dest=3;
   else if(f.airOut){if(i===2&&f.outsBefore<2&&(mode==='go'||(mode==='auto'&&Math.hypot(from[0],from[2])>81))){dest=3;delay=f.catchTime+.08;}}
+  else if(mode==='hold')dest=f.initialBases.slice(0,i).every(Boolean)?i+1:i;
   else dest=Math.min(3,i+steps);
   f.runners.push({player:p,start:i,dest,delay,seconds:runnerSeconds(p)});
  });
@@ -2252,13 +2255,18 @@ function finishLiveField(f){
  if(f.flight.hr){res='hr';runs=f.runners.length;}
  else{
   if(f.airOut)res=f.outRunner?'dp':f.flight.angle>.65?'popout':f.flight.angle>.28?'flyout':'lineout';
-  else if(f.outRunner===batterRun)res='groundout';
-  else if(f.outRunner&&f.outRunner.start>=0)res='fc';
+  else if(f.outRunner===batterRun)res=f.outBase===0?'groundout':f.outBase===1?'single':'double';
+  else if(f.outRunner&&f.outRunner.start>=0&&f.outBase===f.outRunner.start+1&&f.initialBases.slice(0,f.outRunner.start).every(Boolean))res='fc';
   else res=['single','double','triple'][clamp(batterRun?.dest??0,0,2)];
-  if(G.outs<3){
-   for(const rr of f.runners){if(rr===f.outRunner)continue;if(rr.dest===3)runs++;else next[rr.dest]=rr.player;}
-   if(f.airOut&&runs)res='sacfly';
+  const forceOut=!!f.outRunner&&!f.airOut&&f.outBase===f.outRunner.start+1&&(f.outRunner.start===-1||f.initialBases.slice(0,f.outRunner.start).every(Boolean));
+  for(const rr of f.runners){
+    if(rr===f.outRunner)continue;
+    if(rr.dest===3){
+      const crossing=rr.delay+(rr.dest-rr.start)*rr.seconds;
+      if(G.outs<3||(!forceOut&&!(f.airOut&&oldOuts===2)&&crossing<f.throwArrival))runs++;
+    }else if(G.outs<3)next[rr.dest]=rr.player;
   }
+  if(f.airOut&&runs&&G.outs<3)res='sacfly';
  }
  G.bases=next;f.o.res=res;
  const hit=['single','double','triple','hr'].includes(res);
@@ -2267,7 +2275,7 @@ function finishLiveField(f){
  if(training){practiceStats.pitches++;if(hit){practiceStats.hits++;practiceStats.streak++;practiceStats.best=Math.max(practiceStats.best,practiceStats.streak);if(res==='hr')practiceStats.hr++;}else practiceStats.streak=0;}
  RES_TEXT.fc='野手選択';showResult(res,runs,playerBatting()?hit||runs>0:outs>0);G.phase='fieldres';
 }
-function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&(f.elapsed||0)<Math.min(1.65,f.catchTime+.17);}
+function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&(f.elapsed||0)<(playerBatting()?Math.min(2.8,f.airOut?f.catchTime+.20:2.8):Math.max(.2,f.release-.04));}
 drawField=function(){
   const f=G.field,cam=CAM_FIELD;
   ctx.save();if(isWide()){ctx.translate(0,VIEW.y);ctx.scale(1,VIEW.h/H);}
@@ -2529,11 +2537,11 @@ drawGame=function(){
  panelV2(x,y,w,112,12);
  text(status,x+w/2,y+16,14,'#fff');
  if(playerBatting()){
-   text(active?'走塁を判断！':'走塁指示 確定',x+w/2,y+38,12,UI.gold);
+   text(active?(f.airOut?'タッチアップを判断':'捕球・返球を見て進塁'):'走塁指示 確定',x+w/2,y+38,12,UI.gold);
    const bw=(w-24)/3;
    ['hold','auto','go'].forEach((m,i)=>button(x+6+i*(bw+6),y+53,bw,43,['止まる','おまかせ','進塁'][i],()=>{if(canPlanField(f)){planField(f,m,f.throwBase);SFX.select();}},{on:f.runMode===m,col:active?'#225ca8':'#46566b',size:wide?12:14}));
  }else{
-   text(active?'返球先を選択':'送球先：'+BASE_NAMES[f.throwBase],x+w/2,y+38,12,UI.gold);
+   text(active?'返球先：'+BASE_NAMES[f.throwBase]:'送球先：'+BASE_NAMES[f.throwBase],x+w/2,y+38,12,UI.gold);
    const bw=(w-30)/4;
    BASE_NAMES.forEach((n,i)=>button(x+6+i*(bw+6),y+53,bw,43,n,()=>{if(canPlanField(f)){planField(f,f.runMode,i);SFX.select();}},{on:f.throwBase===i,col:active?'#225ca8':'#46566b',size:wide?11:14}));
  }
@@ -2551,7 +2559,8 @@ function startSteal(i){
  const pitch=offense?(G.ball||cpuChoosePitch()):createPitch(G.selPitch,0,0,G.me.pitcher.maxSpd,.09);
  const pitchTime=clamp(pitch.dur||.53,.38,.88)+.68;
  const distance=Math.hypot(BASES_W[i+1][0],BASES_W[i+1][1]);
- const runTime=clamp(runnerSeconds(p)-1.02+rnd(-.20,.20),2.6,3.5);
+ const jump=offense&&G.phase==='windup'?clamp(1-Math.abs(G.timer-.42)/.42,0,1)*.24:0;
+ const runTime=clamp(runnerSeconds(p)-1.22-jump+rnd(-.28,.28),2.40,3.45);
  const popTime=.24+rnd(.02,.16),flightTime=distance/27;
  const attempt={i,runner:p,offense,pitch,pitchTime,runTime,popTime,flightTime,throwAt:offense?pitchTime+popTime:null,done:false};
  G.stealAttempts=G.stealAttempts||[];G.stealAttempts.push({runner:p,base:i});
@@ -2621,8 +2630,8 @@ drawGame=function(){
 };
 window.addEventListener('keydown',e=>{
  if(scene!=='game'||!G||e.repeat)return;
- if(e.key.toLowerCase()==='s'&&playerBatting()&&['ready','windup'].includes(G.phase)){const i=stealCandidate();if(i>=0){e.preventDefault();startSteal(i);}}
- if(e.key.toLowerCase()==='s'&&G.phase==='steal'&&!playerBatting()){e.preventDefault();stealThrow();}
+ if(e.key.toLowerCase()==='t'&&playerBatting()&&['ready','windup'].includes(G.phase)){const i=stealCandidate();if(i>=0){e.preventDefault();startSteal(i);}}
+ if(e.key.toLowerCase()==='t'&&G.phase==='steal'&&!playerBatting()){e.preventDefault();stealThrow();}
 });
 
 requestAnimationFrame(loop);
