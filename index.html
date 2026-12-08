@@ -90,7 +90,10 @@ const RELEASE = [-0.30, 1.02, 17.54];
 const MOUND_W = [0, 0.25, 18.44];
 
 // ---------- audio ----------
-let AC = null, soundOn = true;
+let AC = null, soundOn = true, bgmOn = true;
+try{bgmOn=localStorage.getItem('pawapuro.bgm')!=='off';soundOn=localStorage.getItem('pawapuro.se')!=='off';}catch(_){}
+function toggleBgm(){bgmOn=!bgmOn;try{localStorage.setItem('pawapuro.bgm',bgmOn?'on':'off');}catch(_){}if(AC&&BGM.gain)BGM.gain.gain.setTargetAtTime(bgmOn?.66:0,AC.currentTime,.025);}
+function toggleSe(){soundOn=!soundOn;try{localStorage.setItem('pawapuro.se',soundOn?'on':'off');}catch(_){}if(AC&&BGM.fxBus)BGM.fxBus.gain.setTargetAtTime(soundOn?.48:0,AC.currentTime,.025);}
 function initAudio(){ if(AC) return; try{ AC = new (window.AudioContext||window.webkitAudioContext)(); bgmInit(); }catch(e){} }
 function noiseBuf(dur){ const b = AC.createBuffer(1, AC.sampleRate*dur, AC.sampleRate); const d=b.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1; return b; }
 function sfxNoise(dur, freq, q, vol, type='bandpass'){
@@ -113,7 +116,7 @@ const SFX = {
   ooh(){ sfxTone(300,0.5,0.08,'sawtooth',-120); },
   select(){ sfxTone(740,0.055,0.075,'triangle',160); },
   ok(){ sfxTone(660,0.075,0.09,'triangle'); setTimeout(()=>sfxTone(990,0.09,0.10,'triangle'),65); },
-  fanfare(){ if(!AC||!soundOn)return;const t=AC.currentTime+.015;[0,1,2,3].forEach(i=>{const m=[72,76,79,84][i];voice(m,t+i*.09,i===3?.40:.16,'brass',.19);if(i===3){voice(76,t+i*.09,.38,'brass',.09);voice(79,t+i*.09,.38,'brass',.09);if(BGM.samples.crash)playSample('crash',t+i*.09,.15);}}); },
+  fanfare(){ if(!AC||!soundOn)return;const t=AC.currentTime+.015;[0,1,2,3].forEach(i=>{const m=[72,76,79,84][i];voice(m,t+i*.09,i===3?.40:.16,'brass',.19,0,BGM.fxBus);if(i===3){voice(76,t+i*.09,.38,'brass',.09,0,BGM.fxBus);voice(79,t+i*.09,.38,'brass',.09,0,BGM.fxBus);if(BGM.samples.crash)playSample('crash',t+i*.09,.15,1,null,0,BGM.fxBus);}}); },
   sad(){ [392,349,311,262].forEach((f,i)=>setTimeout(()=>sfxTone(f,0.25,0.12,'triangle'),i*180)); },
 };
 // ---------- BGM: original stadium rock / brass arrangements ----------
@@ -142,7 +145,7 @@ const TRACKS={
  [[0,81,3],[4,84,3],[8,88,5],[14,84,2]],[[0,89,3],[4,88,3],[8,84,3],[12,81,3]],
  [[0,77,2],[2,81,2],[4,86,4],[9,84,3],[13,81,2]],[[0,80,3],[4,83,3],[8,88,6]]]}
 };
-const BGM={cur:null,want:null,step:0,next:0,gain:null,bus:null,samples:{},noise:null,voices:new Set()};
+const BGM={cur:null,want:null,step:0,next:0,gain:null,bus:null,fxBus:null,samples:{},noise:null,voices:new Set()};
 const mfreq=m=>440*Math.pow(2,(m-69)/12);
 function sampleBuild(seconds,fn){
  const n=Math.ceil(AC.sampleRate*seconds),buf=AC.createBuffer(1,n,AC.sampleRate),data=buf.getChannelData(0);
@@ -173,7 +176,8 @@ function drumSample(kind){
 }
 function bgmInit(){
  if(!AC||BGM.gain)return;
- BGM.gain=AC.createGain();BGM.gain.gain.value=soundOn?.66:0;
+ BGM.gain=AC.createGain();BGM.gain.gain.value=bgmOn?.66:0;
+ BGM.fxBus=AC.createGain();BGM.fxBus.gain.value=soundOn?.48:0;BGM.fxBus.connect(AC.destination);
  BGM.bus=AC.createGain();BGM.bus.gain.value=.76;
  const comp=AC.createDynamicsCompressor();comp.threshold.value=-17;comp.knee.value=13;comp.ratio.value=3.5;comp.attack.value=.008;comp.release.value=.14;
  BGM.bus.connect(comp);comp.connect(BGM.gain);BGM.gain.connect(AC.destination);
@@ -184,15 +188,15 @@ function bgmInit(){
 function registerVoice(node,g){
  BGM.voices.add(node);node.onended=()=>{BGM.voices.delete(node);try{node.disconnect();g.disconnect();}catch(_){}};
 }
-function playSample(kind,t,vol,rate=1,dur=null,pan=0){
+function playSample(kind,t,vol,rate=1,dur=null,pan=0,output=BGM.bus){
  const o=AC.createBufferSource(),g=AC.createGain();o.buffer=BGM.samples[kind];o.playbackRate.value=rate;
  const end=t+Math.max(.035,dur??(o.buffer.duration/rate));
  g.gain.setValueAtTime(Math.max(.001,vol),t);g.gain.setValueAtTime(Math.max(.001,vol),Math.max(t,end-.035));g.gain.exponentialRampToValueAtTime(.0001,end);
  o.connect(g);
- if(AC.createStereoPanner){const p=AC.createStereoPanner();p.pan.value=pan;g.connect(p);p.connect(BGM.bus);}else g.connect(BGM.bus);
+ if(AC.createStereoPanner){const p=AC.createStereoPanner();p.pan.value=pan;g.connect(p);p.connect(output);}else g.connect(output);
  registerVoice(o,g);o.start(t);o.stop(end+.01);
 }
-function voice(m,t,dur,kind,vol,pan=0){
+function voice(m,t,dur,kind,vol,pan=0,output=BGM.bus){
  const g=AC.createGain(),f=AC.createBiquadFilter();f.type='lowpass';
  f.frequency.setValueAtTime(kind==='brass'?1250:kind==='bass'?520:2200,t);
  f.frequency.linearRampToValueAtTime(kind==='brass'?3100:kind==='bass'?850:1450,t+.035);
@@ -201,7 +205,7 @@ function voice(m,t,dur,kind,vol,pan=0){
  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+attack);
  g.gain.setValueAtTime(vol*.83,Math.max(t+attack,t+dur-release));g.gain.exponentialRampToValueAtTime(.0001,t+dur);
  f.connect(g);
- if(AC.createStereoPanner){const p=AC.createStereoPanner();p.pan.value=pan;g.connect(p);p.connect(BGM.bus);}else g.connect(BGM.bus);
+ if(AC.createStereoPanner){const p=AC.createStereoPanner();p.pan.value=pan;g.connect(p);p.connect(output);}else g.connect(output);
  const specs=kind==='brass'?[['sawtooth',0,0,.48],['triangle',0,4,.30],['sawtooth',0,-6,.22]]:kind==='bass'?[['triangle',0,0,.72],['sine',0,0,.28]]:[['triangle',0,0,.65],['sawtooth',0,0,.35]];
  for(const [type,oct,det,mix] of specs){
    const o=AC.createOscillator(),level=AC.createGain();o.type=type;o.frequency.value=mfreq(m+oct);o.detune.value=det;level.gain.value=mix;o.connect(level);level.connect(f);
@@ -250,7 +254,8 @@ function bgmStep(tr,step,t){
 function bgmTick(){
  if(!AC||!BGM.gain||AC.state==='suspended')return;
  const now=AC.currentTime;
- BGM.gain.gain.setTargetAtTime(soundOn?.66:0,now,.045);
+ BGM.gain.gain.setTargetAtTime(bgmOn?.66:0,now,.045);
+ if(!bgmOn){BGM.cur=null;BGM.step=0;BGM.next=now+.035;return;}
  if(BGM.want!==BGM.cur&&(BGM.cur===null||BGM.step%16===0||BGM.want===null)){
    BGM.cur=BGM.want;BGM.step=0;BGM.next=Math.max(now+.035,BGM.next>now+.18?0:BGM.next);
  }
@@ -492,7 +497,7 @@ function showResult(res, runs, good, alreadyAnnounced=false){
   G.msg = RES_TEXT[res] || res;
   G.resGood = good; G.resKind = res;
   const big = res==='hr';
-  if(!alreadyAnnounced)popups.push({text:G.msg, x:W/2, y:300, t:0, life:1.8, size: big?54:40, col: good? (big?'#ffe14d':'#ffffff') : '#9fd4ff', stroke: good?'#e8381f':'#123a7a'});
+  if(!alreadyAnnounced){clearFieldVerdict();popups.push({text:G.msg, x:W/2, y:300, t:0, life:1.8, size: big?54:40, col: good? (big?'#ffe14d':'#ffffff') : '#9fd4ff', stroke: good?'#e8381f':'#123a7a'});}
   if(runs>0) popups.push({text:`+${runs}点`, x:W/2, y:360, t:-0.3, life:1.6, size:30, col:'#fff', stroke:'#1a8f3a'});
   if(alreadyAnnounced)return;
   if(good){ if(big){ SFX.fanfare(); SFX.cheer(2.5); confetti(140); shake=14; vib([60,40,120]); } else { SFX.cheer(1.2); confetti(res==='strikeout'?50:25);} }
@@ -1210,7 +1215,7 @@ function drawHUD(){
   ctx.fillStyle='rgba(255,255,255,0.2)'; rr(68,136,72,10,5); ctx.fill();
   ctx.fillStyle= pit.stamina>0.6?'#3ee07a':pit.stamina>0.35?'#ffd23f':'#ff4d4d'; rr(68,136,72*pit.stamina,10,5); ctx.fill();
   if(G.lastPitchInfo){ panel(W-168,130,160,22,8); text(G.lastPitchInfo, W-88, 141, 12, '#fff'); }
-  button(W-50, 160, 42, 28, soundOn?'♪':'×', ()=>{ soundOn=!soundOn; }, {col:'#4a6fb5', size:16});
+  button(W-50, 160, 42, 28, soundOn?'SE ✓':'SE ×', toggleSe, {col:'#4a6fb5', size:16});
 }
 function drawControls(){
   if(playerBatting()){
@@ -1577,12 +1582,12 @@ drawTitle=function(){
     text('対戦モード',px+pw/2,y+70,32,'#fff');
     text('好きな設定で、いざ勝負。',px+pw/2,y+102,13,'#bbd9ff');
     settingsCard(px,y+138,pw,258);
-    button(rightEdge()-66,y+15,48,33,soundOn?'♪':'×',()=>soundOn=!soundOn,{size:16});
+    button(rightEdge()-66,y+15,48,33,soundOn?'SE ✓':'SE ×',toggleSe,{size:16});
     text('バッティング / ピッチング',px+pw/2,y+451,13,'#a8cfff');
   }else{
     heroBackdrop(0,0,W,H);
     capsule(16,16,142,25,'EXHIBITION MATCH');
-    button(W-62,12,46,32,soundOn?'♪':'×',()=>soundOn=!soundOn,{size:16});
+    button(W-62,12,46,32,soundOn?'SE ✓':'SE ×',toggleSe,{size:16});
     titleLogo(W/2,133,1.06);versus(W/2,303,1);
     settingsCard(19,448,W-38,263);
     text('スマホ対応  /  PC：矢印キー + Z・X',W/2,737,11,'#b6d4f7');
@@ -1648,14 +1653,14 @@ drawHUD=function(){
     counts(x,y+132,w,72);
     playerCard(rx,y,rw,105);pitcherCard(rx,y+114,rw,56);
     if(G.lastPitchInfo)capsule(rx,y+179,rw,25,G.lastPitchInfo,'#a6d9ff');
-    button(rightEdge()-57,VIEW.y+VIEW.h-44,43,31,soundOn?'♪':'×',()=>soundOn=!soundOn,{size:15});
+    button(rightEdge()-57,VIEW.y+VIEW.h-44,43,31,soundOn?'SE ✓':'SE ×',toggleSe,{size:15});
   }else{
     scoreBox(8,8,258,54);modeTag(274,8,138);
     text(G.inning+'回'+(G.half==='top'?'表':'裏'),343,53,13,'#fff','center','#19325d',3);
     counts(8,69,142,72);playerCard(158,69,254,72);
     pitcherCard(8,148,150,55);
     if(G.lastPitchInfo)capsule(166,148,194,26,G.lastPitchInfo,'#a6d9ff');
-    button(367,148,45,29,soundOn?'♪':'×',()=>soundOn=!soundOn,{size:15});
+    button(367,148,45,29,soundOn?'SE ✓':'SE ×',toggleSe,{size:15});
   }
 };
 function aimPad(){
@@ -1801,8 +1806,8 @@ drawGuide=function(b){
   ctx.restore();
 };
 const oldShowResult=showResult;
-showResult=function(res,runs,good){
-  oldShowResult(res,runs,good);
+showResult=function(res,runs,good,alreadyAnnounced=false){
+  oldShowResult(res,runs,good,alreadyAnnounced);
   if(training){
     practiceStats.pitches++;
     const hit=['single','double','triple','hr'].includes(res);
@@ -2292,16 +2297,17 @@ function finishLiveField(f){
  const hit=['single','double','triple','hr'].includes(res);
  if(res!=='sacfly')bat.ab++;if(hit){bat.h++;G.hits[playerBatting()?'p':'c']++;}
  if(res==='hr')bat.hr++;bat.rbi+=runs;addRun(runs);
- if(training){practiceStats.pitches++;if(hit){practiceStats.hits++;practiceStats.streak++;practiceStats.best=Math.max(practiceStats.best,practiceStats.streak);if(res==='hr')practiceStats.hr++;}else practiceStats.streak=0;}
  RES_TEXT.fc='野手選択';
- const announced=!!f.outAnnounced&&(res==='groundout'||res==='lineout'||res==='flyout'||res==='popout'||res==='dp'||res==='fc');
+ const announced=!!f.outAnnounced&&res!=='hr'&&res!=='sacfly';
  showResult(res,runs,playerBatting()?hit||runs>0:outs>0,announced);G.phase='fieldres';
 }
+function clearFieldVerdict(){for(let i=popups.length-1;i>=0;i--)if(popups[i].fieldVerdict)popups.splice(i,1);}
 function announceLiveOut(f,label){
  f.outAnnounced=(f.outAnnounced||0)+1;
  G.outs=Math.min(3,f.outsBefore+f.outAnnounced);
  const good=!playerBatting();
- popups.push({text:label,x:W/2,y:286,t:0,life:1.15,size:36,col:good?'#ffe14d':'#d5e9ff',stroke:good?'#174f85':'#203b61'});
+ clearFieldVerdict();
+ popups.push({fieldVerdict:true,text:label,x:W/2,y:286,t:0,life:1.15,size:36,col:good?'#ffe14d':'#d5e9ff',stroke:good?'#174f85':'#203b61'});
  SFX.mitt();if(good)SFX.cheer(.65);else SFX.ooh();
  if(G.outs>=3)f.deadAt=f.elapsed;
 }
@@ -2315,11 +2321,12 @@ function judgeLiveField(f){
  const arrival=runner?runner.delay+(f.throwBase-runner.start)*runner.seconds:Infinity;
  if(!f.safeJudged&&!f.outRunner&&runner&&now>=arrival){
   f.safeJudged=true;
-  popups.push({text:BASE_NAMES[f.throwBase]+' セーフ！',x:W/2,y:286,t:0,life:1.05,size:32,col:'#fff3c7',stroke:'#215a42'});
+  clearFieldVerdict();
+  popups.push({fieldVerdict:true,text:BASE_NAMES[f.throwBase]+' セーフ！',x:W/2,y:286,t:0,life:1.05,size:32,col:'#fff3c7',stroke:'#215a42'});
  }
  if(!f.throwJudged&&now>=f.throwArrival){
   f.throwJudged=true;
-  if(f.outRunner)announceLiveOut(f,f.airOut?'タッチアウト！':BASE_NAMES[f.outBase]+' アウト！');
+  if(f.outRunner)announceLiveOut(f,f.airOut?'タッチアウト！':f.outBase===0&&f.outRunner.start===-1?'一塁アウト！':BASE_NAMES[f.outBase]+' アウト！');
   else SFX.mitt();
  }
 }
@@ -2579,9 +2586,14 @@ function drawSetup(){
  button(px+12,py+202,pw-24,48,'プレイボール！',()=>newGame(),{col:UI.orange,size:23});
  button(px+12,py+258,pw-24,30,'打撃練習',practiceStart,{size:16});
  button(x+12,y+h-57,wide?180:w-24,44,'↶ チーム選択へ',()=>{menuStage='teams';},{size:17});
- if(wide)button(x+213,y+h-57,134,44,soundOn?'音楽 ON':'音楽 OFF',()=>{soundOn=!soundOn;},{size:15});
+ if(wide)button(x+213,y+h-57,134,44,soundOn?'SE ON':'SE OFF',toggleSe,{size:15});
 }
-drawTitle=function(){if(menuStage==='home')drawHomeArt();else if(menuStage==='teams')drawTeamMenu();else drawSetup();};
+drawTitle=function(){if(menuStage==='home')drawHomeArt();else if(menuStage==='teams')drawTeamMenu();else drawSetup();
+ const {x,y,w,h}=VIEW;
+ if(menuStage==='home'&&!homeArtworkReady())return;
+ const yy=menuStage==='home'?y+10:y+10;
+ button(x+w-103,yy,95,29,bgmOn?'BGM ON':'BGM OFF',toggleBgm,{size:12,on:bgmOn});
+};
 const clubEmblemOriginal=emblem;
 emblem=function(team,x,y,r){
  if(!team.key||r<3){clubEmblemOriginal(team,x,y,r);return;}
@@ -2744,6 +2756,8 @@ drawGame=function(){
   const live=!!G.field&&['field','fieldres','result'].includes(G.phase);
   const bx=wide?x+w-164:x+w-111,by=wide?y+h-44:live?y+70:y+209;
   button(bx,by,wide?101:103,31,'⌂ ホーム',openHomeConfirm,{col:'#315582',size:14});
+  button(bx-98,by,92,31,bgmOn?'BGM ON':'BGM OFF',toggleBgm,{size:12,on:bgmOn});
+  if(live||G.phase==='steal')button(wide?x+w-57:bx-151,by,wide?43:47,31,soundOn?'SE ✓':'SE ×',toggleSe,{size:11});
   return;
  }
  buttons.length=0;
