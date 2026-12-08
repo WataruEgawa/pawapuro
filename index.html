@@ -2539,6 +2539,92 @@ drawGame=function(){
  }
 };
 
+/* Steal attempts: a separate called pitch with a live throw to the target bag. */
+function stealCandidate(){
+ if(!G||training)return -1;
+ for(let i=1;i>=0;i--)if(G.bases[i]&&!G.bases[i+1]&&!(G.stealAttempts||[]).some(a=>a.runner===G.bases[i]&&a.base===i))return i;
+ return -1;
+}
+function startSteal(i){
+ if(i<0||i>1||!G.bases[i]||G.bases[i+1]||training)return false;
+ const p=G.bases[i],offense=playerBatting();
+ const pitch=offense?(G.ball||cpuChoosePitch()):createPitch(G.selPitch,0,0,G.me.pitcher.maxSpd,.09);
+ const pitchTime=clamp(pitch.dur||.53,.38,.88)+.68;
+ const distance=Math.hypot(BASES_W[i+1][0],BASES_W[i+1][1]);
+ const runTime=clamp(runnerSeconds(p)-1.02+rnd(-.20,.20),2.6,3.5);
+ const popTime=.24+rnd(.02,.16),flightTime=distance/27;
+ const attempt={i,runner:p,offense,pitch,pitchTime,runTime,popTime,flightTime,throwAt:offense?pitchTime+popTime:null,done:false};
+ G.stealAttempts=G.stealAttempts||[];G.stealAttempts.push({runner:p,base:i});
+ G.steal=attempt;G.phase='steal';G.timer=0;G.ball=null;G.swing=null;G.cpuSwing=null;G.target=null;G.batAnim=0;G.practice=false;
+ if(!offense)G.me.pitcher.stamina=Math.max(.15,G.me.pitcher.stamina-.012);
+ SFX.select();return true;
+}
+function stealThrow(){
+ const q=G?.steal;if(!q||q.offense||q.throwAt!==null)return;
+ q.throwAt=Math.max(q.pitchTime+q.popTime,G.timer+.12);SFX.select();
+}
+function finishSteal(q,safe){
+ q.done=true;const i=q.i;
+ G.bases[i]=null;
+ if(safe)G.bases[i+1]=q.runner;else G.outs++;
+ SFX.mitt();if(safe===q.offense){SFX.cheer(.7);}else SFX.ooh();
+ callout(safe?'盗塁成功！':'盗塁アウト！',safe?'#ffe05b':'#ff8880');
+ // The pitch counts even on a steal; a third out ends the inning immediately.
+ if(G.outs>=3){G.phase='change';G.msg='チェンジ';G.sub='';G.timer=0;G.steal=null;return;}
+ if(q.pitch.inZone){G.strikes++;if(G.strikes>=3){G.strikes=0;G.steal=null;applyResult('strikeout');return;}}
+ else{G.balls++;if(G.balls>=4){G.balls=0;G.steal=null;applyResult('walk');return;}}
+ G.steal=null;G.phase='after';G.timer=0;
+}
+const startHalfStealBase=startHalf;
+startHalf=function(){G.stealAttempts=[];G.steal=null;startHalfStealBase();};
+const beginPitchStealBase=beginPitch;
+beginPitch=function(){
+ beginPitchStealBase();
+ if(!playerBatting()&&!training&&G.phase==='aim'&&Math.random()<.22){const i=stealCandidate();if(i>=0)startSteal(i);}
+};
+const updateStealBase=update;
+update=function(dt){
+ updateStealBase(dt);
+ if(scene!=='game'||!G||G.phase!=='steal'||!G.steal)return;
+ const q=G.steal;
+ if(q.throwAt===null&&G.timer>q.pitchTime+.90)q.throwAt=G.timer;
+ const arrival=q.throwAt===null?Infinity:q.throwAt+q.flightTime;
+ if(G.timer>=Math.max(q.runTime,arrival)+.20&&!q.done)finishSteal(q,q.runTime<=arrival+.04);
+};
+function drawStealPlay(){
+ const q=G.steal,{x,y,w,h}=VIEW;
+ const pw=Math.min(390,w-24),ph=Math.min(350,h-36),px=x+(w-pw)/2,py=y+(h-ph)/2;
+ ctx.fillStyle='rgba(4,12,31,.84)';ctx.fillRect(x,y,w,h);
+ panelV2(px,py,pw,ph,16);
+ text('盗塁！  '+BASE_NAMES[q.i]+' → '+BASE_NAMES[q.i+1],px+pw/2,py+27,20,UI.gold);
+ const cx=px+pw/2,cy=py+ph*.43,R=Math.min(pw*.25,ph*.25);
+ const nodes=[[cx+R,cy],[cx,cy-R],[cx-R,cy],[cx,cy+R]];
+ shape([nodes[0],nodes[1],nodes[2],nodes[3]],'#206b53','#91d6ae',2);
+ nodes.forEach(([nx,nz],i)=>{shape([[nx,nz-8],[nx+8,nz],[nx,nz+8],[nx-8,nz]],'#f8efce','#fff',1);});
+ const from=nodes[q.i],to=nodes[q.i+1],u=clamp(G.timer/q.runTime,0,1);
+ ellipse(lerp(from[0],to[0],u),lerp(from[1],to[1],u),10,10,battingTeam().c1,'#fff',2);
+ const v=q.throwAt===null?0:clamp((G.timer-q.throwAt)/q.flightTime,0,1);
+ if(G.timer>=q.pitchTime){const c=nodes[3];ellipse(lerp(c[0],to[0],v),lerp(c[1],to[1],v),5,5,'#fff','#cb4c4c',1);}
+ const status=G.timer<q.pitchTime?'投球中':q.throwAt===null?'捕手が捕球！':v<1?'送球中':'タッチ判定';
+ text(status,cx,py+ph*.76,16,'#fff');
+ if(!q.offense)button(px+pw*.19,py+ph-51,pw*.62,42,q.throwAt===null?'送球！':'送球済み',stealThrow,{col:UI.orange,size:19});
+ else text('走者とボールの到着時間で判定',cx,py+ph-25,13,'#c6e5ff');
+}
+const drawGameStealBase=drawGame;
+drawGame=function(){
+ drawGameStealBase();
+ if(G.phase==='steal'&&G.steal){buttons.length=0;drawStealPlay();return;}
+ if(!playerBatting()||training||!['ready','windup'].includes(G.phase))return;
+ const i=stealCandidate();if(i<0)return;
+ const wide=isWide(),x=wide?leftEdge()+12:12,y=wide?VIEW.y+218:H-167,w=wide?-leftEdge()-24:130;
+ button(x,y,w,36,BASE_NAMES[i+1]+'へ盗塁',()=>{if(['ready','windup'].includes(G.phase))startSteal(i);},{col:'#178b76',size:15});
+};
+window.addEventListener('keydown',e=>{
+ if(scene!=='game'||!G||e.repeat)return;
+ if(e.key.toLowerCase()==='s'&&playerBatting()&&['ready','windup'].includes(G.phase)){const i=stealCandidate();if(i>=0){e.preventDefault();startSteal(i);}}
+ if(e.key.toLowerCase()==='s'&&G.phase==='steal'&&!playerBatting()){e.preventDefault();stealThrow();}
+});
+
 requestAnimationFrame(loop);
 // prerender scenery so the first hit doesn't stutter
 setTimeout(()=>{ getBg('bat',CAM_BAT); FIELD_CAMS.forEach(c=>getBg(c.key,c)); }, 50);
