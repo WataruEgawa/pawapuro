@@ -2634,6 +2634,56 @@ window.addEventListener('keydown',e=>{
  if(e.key.toLowerCase()==='t'&&G.phase==='steal'&&!playerBatting()){e.preventDefault();stealThrow();}
 });
 
+/* Match pause and return-to-title confirmation. */
+let homeConfirmOpen=false;
+function openHomeConfirm(){
+ if(scene!=='game'||homeConfirmOpen)return;
+ homeConfirmOpen=true;
+ buttons.length=0;activePointers.clear();input.keys={};
+}
+function closeHomeConfirm(){
+ homeConfirmOpen=false;buttons.length=0;activePointers.clear();input.keys={};
+}
+function leaveMatchForHome(){
+ closeHomeConfirm();training=false;menuStage='home';scene='title';
+ G=null;particles.length=0;popups.length=0;shake=0;flash=0;
+ BGM.want='title';
+}
+const updateBeforeHomeConfirm=update;
+update=function(dt){if(scene==='game'&&homeConfirmOpen)return;updateBeforeHomeConfirm(dt);};
+const drawGameBeforeHomeConfirm=drawGame;
+drawGame=function(){
+ drawGameBeforeHomeConfirm();
+ const {x,y,w,h}=VIEW,wide=isWide();
+ if(!homeConfirmOpen){
+  const bx=wide?x+w-164:x+w-111,by=wide?y+h-44:y+209;
+  button(bx,by,wide?101:103,31,'⌂ ホーム',openHomeConfirm,{col:'#315582',size:14});
+  return;
+ }
+ buttons.length=0;
+ ctx.fillStyle='rgba(4,12,29,.78)';ctx.fillRect(x,y,w,h);
+ const pw=Math.min(360,w-28),ph=228,px=x+(w-pw)/2,py=y+(h-ph)/2;
+ panelV2(px,py,pw,ph,18);
+ text('試合を中断しますか？',px+pw/2,py+38,23,'#fff');
+ text('ホームに戻ると、',px+pw/2,py+79,15,'#cde5ff');
+ text('現在の試合は終了します。',px+pw/2,py+103,15,'#cde5ff');
+ button(px+16,py+128,pw-32,42,'試合に戻る',closeHomeConfirm,{col:'#246b9d',size:18});
+ button(px+16,py+180,pw-32,34,'ホームへ戻る',leaveMatchForHome,{col:'#a54b45',size:16});
+};
+const handleTapBeforeHomeConfirm=handleTap;
+handleTap=function(p,e){if(homeConfirmOpen)return;handleTapBeforeHomeConfirm(p,e);};
+cv.addEventListener('pointerdown',e=>{
+ if(!homeConfirmOpen)return;
+ const p=toLogical(e);
+ if(!buttons.some(b=>p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h)){e.preventDefault();e.stopImmediatePropagation();}
+},true);
+cv.addEventListener('pointermove',e=>{if(homeConfirmOpen){e.preventDefault();e.stopImmediatePropagation();}},true);
+window.addEventListener('keydown',e=>{
+ if(scene!=='game')return;
+ if(e.key==='Escape'&&!e.repeat){e.preventDefault();e.stopImmediatePropagation();if(homeConfirmOpen)closeHomeConfirm();else openHomeConfirm();return;}
+ if(homeConfirmOpen){e.preventDefault();e.stopImmediatePropagation();}
+},true);
+
 requestAnimationFrame(loop);
 // prerender scenery so the first hit doesn't stutter
 setTimeout(()=>{ getBg('bat',CAM_BAT); FIELD_CAMS.forEach(c=>getBg(c.key,c)); }, 50);
