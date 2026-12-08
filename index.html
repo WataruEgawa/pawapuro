@@ -800,19 +800,17 @@ function update(dt){
       break; }
     case 'after': if(G.timer>0.9){ G.phase='ready'; G.timer=0; } break;
     case 'field': {
-      const f=G.field; f.t += dt/f.dur;
-      const k = clamp((f.t*f.dur-0.17)*6.8/Math.max(.01,Math.hypot(f.chaseTo.x-f.chaser.x0,f.chaseTo.z-f.chaser.z0)),0,1);
-      f.chaser.x = lerp(f.chaser.x0, f.chaseTo.x, k); f.chaser.z = lerp(f.chaser.z0, f.chaseTo.z, k);
+      const f=G.field; f.elapsed+=dt; f.t=f.elapsed/f.dur;
       const bp = fieldBallPos(f, f.t); f.trail.push(bp); if(f.trail.length>14) f.trail.shift();
       if(f.t>=1 && !f.applied){
         f.applied=true;
         if(!f.isOut && f.o.res!=='hr'){ const p=proj(CAM_FIELD,f.land[0],0,f.land[2]); if(p) dust(p.x,p.y); }
-        applyResult(f.o.res); G.phase='fieldres';
+        finishLiveField(f);
       }
       break; }
     case 'fieldres': case 'result':
       if(G.hbp) G.hbp.t += dt;
-      if(G.field){ G.field.t += dt/G.field.dur; const bp=fieldBallPos(G.field,G.field.t); G.field.trail.push(bp); if(G.field.trail.length>14) G.field.trail.shift(); }
+      if(G.field){ G.field.elapsed+=dt; G.field.t=G.field.elapsed/G.field.dur; const bp=fieldBallPos(G.field,G.field.t); G.field.trail.push(bp); if(G.field.trail.length>14) G.field.trail.shift(); }
       if(G.timer>(G.resKind==='hr'?2.5:1.35)){ G.field=null; afterResult(); }
       break;
     case 'change': if(G.timer>1.4) changeSides(); break;
@@ -2115,9 +2113,9 @@ function launchTrajectory(o){
   let angle=clamp(12+(o.launch||0)*53,-12,63)*Math.PI/180;
   const speed=clamp(16+o.power*35,14,57);
   let x=G.contact?.world?.[0]??0,y=G.contact?.world?.[1]??.75,z=G.contact?.world?.[2]??.2,vx=Math.sin(dir)*speed*Math.cos(angle),vy=speed*Math.sin(angle),vz=Math.cos(dir)*speed*Math.cos(angle);
-  let time=0, bounced=false, hr=false, wallHit=false;
+  let time=0, bounced=false, hr=false, wallHit=false, groundIndex=-1;
   const path=[[x,y,z]], step=1/60;
-  for(let i=0;i<360;i++){
+  for(let i=0;i<720;i++){
     const prevR=Math.hypot(x,z);
     const drag=Math.hypot(vx,vy,vz)*.0034;
     vx-=vx*drag*step;vz-=vz*drag*step;vy-=(9.81+vy*drag)*step;
@@ -2127,112 +2125,174 @@ function launchTrajectory(o){
       if(y>3.6&&!bounced){hr=true;path.push([x,y,z]);break;}
       wallHit=true;vx*=-.25;vz*=-.25;vy*=.5;
     }
-    if(y<=.037){y=.037;if(!bounced){bounced=true;path.push([x,y,z]);if(angle>.12)break;}vy=Math.abs(vy)*.34;vx*=.82;vz*=.82;if(Math.abs(vy)<.8)vy=0;vx*=.988;vz*=.988;}
+    if(y<=.037){
+      y=.037;
+      if(!bounced){bounced=true;groundIndex=path.length;vx*=.72;vz*=.72;}
+      if(vy<-.9){vy=-vy*.31;vx*=.85;vz*=.85;}else{vy=0;const speed=Math.hypot(vx,vz);const next=Math.max(0,speed-(Math.hypot(x,z)<42?5.2:3.3)*step);if(speed>0){vx*=next/speed;vz*=next/speed;}}
+    }
     path.push([x,y,z]);
-    if(bounced&&Math.hypot(vx,vz)<4)break;
+    if(bounced&&y<=.038&&vy===0&&Math.hypot(vx,vz)<.12)break;
   }
-  return {path,hr,bounced,angle,dir,time,speed};
+  return {path,hr,bounced,angle,dir,time,speed,groundIndex};
+}
+const BASE_NAMES=['一塁','二塁','三塁','本塁'];
+const runnerSeconds=r=>clamp(4.15+(r.power-.65)*.55-(r.meet-.65)*.55,3.65,4.55);
+function fieldActorAt(fl,elapsed){
+ const m=fl.motion;if(!m)return {x:fl.x0,z:fl.z0,speed:0,dx:0,dz:-1};
+ const u=clamp((elapsed-m.delay)/m.duration,0,1),k=u*u*(3-2*u);
+ return {x:lerp(m.sx,m.tx,k),z:lerp(m.sz,m.tz,k),speed:Math.hypot(m.dx,m.dz)*6*u*(1-u)/m.duration,dx:m.dx,dz:m.dz};
+}
+function fieldMove(fl,tx,tz,delay,deadline,from=null){
+ const sx=from?from.x:fl.x0,sz=from?from.z:fl.z0,d=Math.hypot(tx-sx,tz-sz);
+ fl.motion={sx,sz,tx,tz,delay,duration:Math.max(.16,deadline-delay,d/8.2),dx:tx-sx,dz:tz-sz};
+}
+function runnerPlace(r,elapsed){
+ const traveled=clamp((elapsed-r.delay)/r.seconds,0,r.dest-r.start);
+ const pos=r.start+traveled,idx=Math.floor(pos),u=pos-idx;
+ const a=idx<0?[0,0]:BASES_W[Math.min(3,idx)],b=BASES_W[Math.min(3,idx+1)];
+ return {x:lerp(a[0],b[0],u),z:lerp(a[1],b[1],u),dx:b[0]-a[0],dz:b[1]-a[1],moving:elapsed>=r.delay&&pos<r.dest-.001};
+}
+function planField(f,mode=f.runMode,base=f.throwBase){
+ const now=f.elapsed||0;f.runMode=mode;f.throwBase=base;
+ const from=f.pickup, to=BASES_W[base],dist=Math.hypot(to[0]-from[0],to[1]-from[2]);
+ f.release=f.catchTime+.40;f.throwArrival=f.release+Math.max(.16,dist/29);
+ if(f.flight.hr){f.release=f.throwArrival=f.catchTime;}
+ f.throwEnd=f.flight.hr?null:[to[0],.89,to[1]];
+ f.receiver=null;
+ if(!f.flight.hr){
+   const coverNames=[['一','投','二'],['二','遊'],['三','遊'],['捕','投']][base];
+   f.receiver=coverNames.map(n=>f.fielders.find(fl=>fl.lab===n)).find(fl=>fl&&fl!==f.chaser)||null;
+   if(f.receiver){
+     const cur=fieldActorAt(f.receiver,now),d=Math.hypot(cur.x-to[0],cur.z-to[1]);
+     f.throwArrival=Math.max(f.throwArrival,now+d/7.1+.12);
+     fieldMove(f.receiver,to[0],to[1],Math.max(.2,now),f.throwArrival-.08,cur);
+   }
+ }
+ const firstReturn=f.catchTime+.4+Math.hypot(from[0]-19.4,from[2]-19.4)/29;
+ const autoSteps=firstReturn>10?3:firstReturn>7.6?2:1;
+ let steps=mode==='hold'?1:mode==='go'?Math.min(3,autoSteps+1):autoSteps;
+ f.runners=[];
+ if(!f.airOut)f.runners.push({player:f.batter,start:-1,dest:f.flight.hr?3:steps-1,delay:.12,seconds:runnerSeconds(f.batter)});
+ f.initialBases.forEach((p,i)=>{
+  if(!p)return;
+  let dest=i,delay=.18;
+  if(f.flight.hr)dest=3;
+  else if(f.airOut){if(i===2&&f.outsBefore<2&&(mode==='go'||(mode==='auto'&&Math.hypot(from[0],from[2])>81))){dest=3;delay=f.catchTime+.08;}}
+  else dest=Math.min(3,i+steps);
+  f.runners.push({player:p,start:i,dest,delay,seconds:runnerSeconds(p)});
+ });
+ if(f.flight.hr)f.runners.forEach(r=>{r.seconds=1.6;});
+ f.outRunner=null;
+ if(!f.flight.hr&&!f.airOut){
+   // A force/tag attempt beats a runner only when the ball and covering fielder arrive first.
+   const candidate=f.runners.filter(r=>r.dest>=base&&r.start<base).sort((a,b)=>b.start-a.start)[0];
+   if(candidate){
+     const arrival=candidate.delay+(base-candidate.start)*candidate.seconds;
+     if(f.throwArrival+.07<arrival&&(f.receiver||dist<1.4)){
+       f.outRunner=candidate;f.outBase=base;
+     }
+   }
+ }else if(f.airOut&&base===3&&f.outsBefore<2){
+   const tag=f.runners.find(r=>r.start===2&&r.dest===3);
+   if(tag&&f.throwArrival+.07<tag.delay+tag.seconds&&f.receiver){f.outRunner=tag;f.outBase=3;}
+ }
+ let last=f.catchTime;
+ for(const r of f.runners){const dest=r===f.outRunner?f.outBase:r.dest;last=Math.max(last,r.delay+(dest-r.start)*r.seconds);}
+ f.dur=Math.max(.65,f.throwArrival+.28,last+.15);
+ // A third out ends the play; other runners do not keep running.
+ if(f.outsBefore+(f.airOut?1:0)+(f.outRunner?1:0)>=3)f.dur=Math.max(.65,f.airOut&&!f.outRunner?f.catchTime+.45:f.throwArrival+.35);
+ f.isOut=f.airOut||!!f.outRunner;
 }
 makeFieldPlay=function(o){
-  const flight=launchTrajectory(o),path=flight.path;
-  const fielders=FIELDERS0.map(f=>({x:f[0],z:f[1],lab:f[2],x0:f[0],z0:f[1]}));
-  let best=null,catchIdx=-1,nearest=Infinity,bestIdx=path.length-1;
+ const flight=launchTrajectory(o),path=flight.path,fielders=FIELDERS0.map(v=>({x:v[0],z:v[1],lab:v[2],x0:v[0],z0:v[1]}));
+ let best=null,idx=-1;
+ if(!flight.hr){
   for(let i=8;i<path.length;i++){
-    const p=path[i];if(p[1]>1.9)continue;
-    const t=i/60;
-    for(const fl of fielders){
-      if(fl.lab==='捕')continue;
-      const distance=Math.hypot(p[0]-fl.x,p[2]-fl.z);
-      if(catchIdx<0&&distance<nearest){nearest=distance;best=fl;bestIdx=i;}
-      if(distance<=Math.max(0,t-.22)*6.8+.65&&catchIdx<0){catchIdx=i;best=fl;}
-    }
-    if(catchIdx>=0)break;
+   const p=path[i],t=i/60;
+   if(p[1]>1.45)continue;
+   // Don't catch a rising fly before it has left the batter's vicinity.
+   if(flight.groundIndex>=0&&i<flight.groundIndex&&flight.angle>.12&&path[i][1]>path[i-1][1]&&t<.65)continue;
+   const reachable=fielders.filter(fl=>fl.lab!=='捕').map(fl=>({fl,d:Math.hypot(p[0]-fl.x0,p[2]-fl.z0)})).filter(q=>q.d<=Math.max(0,t-.23)*6.65+.38).sort((a,b)=>a.d-b.d);
+   if(reachable.length){best=reachable[0].fl;idx=i;break;}
   }
-  if(!best)best=fielders[6];
-  const airborne=flight.angle>.12;
-  let result;
-  if(flight.hr){result='hr';catchIdx=-1;}
-  else if(catchIdx>=0){
-    if(airborne)result=flight.angle>.65?'popout':flight.angle>.28?'flyout':'lineout';
-    else {
-      const p=path[catchIdx],throwTime=Math.hypot(19.4-p[0],19.4-p[2])/28+.45;
-      result=catchIdx/60+throwTime<4.15?'groundout':'single';
-    }
-  }else{
-    const p=path[path.length-1],dist=Math.hypot(p[0],p[2]);
-    result=dist>100?'triple':dist>73?'double':'single';
-  }
-  const idx=catchIdx>=0?catchIdx:path.length-1;
-  const landing=path[idx],out=['groundout','lineout','flyout','popout'].includes(result);
-  let dur=Math.max(.45,idx/60);const end=landing.slice(),playPath=path.slice(0,idx+1);let throwEnd=null;
-  if(result==='groundout'){
-    const first=[19.4,1.05,19.4],from=[landing[0],.95,landing[2]],throwDur=Math.max(.25,Math.hypot(first[0]-from[0],first[2]-from[2])/28);
-    for(let i=0;i<12;i++)playPath.push(from.slice());
-    for(let i=1;i<=Math.ceil(throwDur*60);i++){const u=i/Math.ceil(throwDur*60),p=V3.mix(from,first,u);p[1]+=.85*Math.sin(Math.PI*u);playPath.push(p);}
-    dur=(playPath.length-1)/60;throwEnd=first;
-  }
-  const target=flight.hr?path[Math.min(path.length-1,Math.floor(path.length*.8))]:catchIdx>=0?landing:path[bestIdx];
-  const catchTime=idx/60, reaction=.16;
-  const first=fielders.find(fl=>fl.lab==='一');
-  const cover=fielders.find(fl=>fl.lab===(target[0]>0?'遊':'二')&&fl!==best);
-  fielders.forEach(fl=>{
-    let tx=fl.x0,tz=fl.z0,delay=.26,deadline=dur;
-    if(fl===best){tx=target[0];tz=target[2];delay=reaction;deadline=flight.hr?Math.min(dur,2.4):catchIdx>=0?catchTime:Math.min(dur,Math.max(.6,bestIdx/60));}
-    else if(fl===first&&result==='groundout'){tx=19.4;tz=19.4;deadline=Math.max(.6,dur-.18);}
-    else if(fl===cover&&!airborne&&!flight.hr){tx=0;tz=38.8;}
-    else if(fl.lab!=='捕'&&!flight.hr){
-      const dx=target[0]-fl.x0,dz=target[2]-fl.z0,d=Math.hypot(dx,dz)||1;
-      const step=Math.min(fl.lab==='投'?2.5:5,d*.16);
-      tx+=dx/d*step;tz+=dz/d*step;delay=.38;
-    }
-    const dx=tx-fl.x0,dz=tz-fl.z0,d=Math.hypot(dx,dz);
-    const maxD=Math.max(0,deadline-delay)*7.2;
-    if(d>maxD&&d>0){tx=fl.x0+dx*maxD/d;tz=fl.z0+dz*maxD/d;}
-    const dist=Math.hypot(tx-fl.x0,tz-fl.z0);
-    fl.motion={tx,tz,delay,duration:Math.max(.18,dist/6.1,deadline-delay),dx:tx-fl.x0,dz:tz-fl.z0};
-  });
-  o.res=result;
-  CAM_FIELD=FIELD_CAMS[flight.dir<-.28?0:flight.dir>.28?2:1];
-  return {o,land:end,peak:0,dur,bounce:!airborne,t:0,fielders,chaser:best,chaseTo:{x:target[0],z:target[2]},isOut:out,applied:false,trail:[],path:playPath,throwEnd,airborne,initialBases:G.bases.slice(),flight,catchTime,caught:catchIdx>=0&&!flight.hr,first};
+ }
+ if(idx<0){
+  idx=path.length-1;const p=path[idx];
+  best=fielders.filter(fl=>fl.lab!=='捕').sort((a,b)=>Math.hypot(a.x0-p[0],a.z0-p[2])-Math.hypot(b.x0-p[0],b.z0-p[2]))[0];
+  if(!flight.hr){const arrival=.23+Math.hypot(best.x0-p[0],best.z0-p[2])/6.65;while(idx/60<arrival){path.push(p.slice());idx++;}}
+ }
+ const pickup=path[idx].slice(),catchTime=idx/60;
+ const airOut=!flight.hr&&(flight.groundIndex<0||idx<flight.groundIndex);
+ const f={o,flight,path:path.slice(0,idx+1),pickup,land:pickup,catchTime,airOut,airborne:airOut,caught:!flight.hr,fielders,chaser:best,initialBases:G.bases.slice(),batter:curBatter(),outsBefore:G.outs,elapsed:0,t:0,applied:false,trail:[],runMode:'auto',chaseTo:{x:pickup[0],z:pickup[2]}};
+ const chase=flight.hr?path[Math.floor(idx*.65)]:pickup;
+ fielders.forEach(fl=>{
+  if(fl===best){const d=Math.hypot(chase[0]-fl.x0,chase[2]-fl.z0),k=flight.hr?Math.min(1,Math.max(0,catchTime-.2)*6.5/Math.max(.01,d)):1;fieldMove(fl,lerp(fl.x0,chase[0],k),lerp(fl.z0,chase[2],k),.18,catchTime);}
+  else{const dx=pickup[0]-fl.x0,dz=pickup[2]-fl.z0,d=Math.hypot(dx,dz)||1,k=fl.lab==='捕'?0:Math.min(4,d*.12);fieldMove(fl,fl.x0+dx/d*k,fl.z0+dz/d*k,.35,Math.max(.9,catchTime));}
+ });
+ let target=0;
+ if(airOut)target=G.bases[2]&&G.outs<2?3:1;
+ else if(catchTime>3.1)target=G.bases[2]?3:G.bases[1]?2:1;
+ planField(f,'auto',target);
+ CAM_FIELD=FIELD_CAMS[flight.dir<-.28?0:flight.dir>.28?2:1];
+ return f;
 };
 fieldBallPos=function(f,t){
-  const a=f.path;if(!a)return [0,0,0];
-  if(t>=1&&f.isOut)return f.throwEnd||[f.chaser.x,.98,f.chaser.z];
-  const k=clamp(t,0,1)*(a.length-1),i=Math.floor(k);
-  return V3.mix(a[i],a[Math.min(i+1,a.length-1)],k-i);
+ const elapsed=Math.max(0,f.elapsed??t*f.dur),a=f.path;
+ if(elapsed<f.catchTime){const k=clamp(elapsed*60,0,a.length-1),i=Math.floor(k);return V3.mix(a[i],a[Math.min(i+1,a.length-1)],k-i);}
+ if(f.flight.hr)return f.pickup;
+ if(elapsed<f.release){const p=fieldActorAt(f.chaser,elapsed),u=clamp((elapsed-f.catchTime)/.25,0,1);return [p.x,lerp(Math.max(.05,f.pickup[1]),.85,u),p.z];}
+ const u=clamp((elapsed-f.release)/Math.max(.01,f.throwArrival-f.release),0,1),p=V3.mix([f.pickup[0],.85,f.pickup[2]],f.throwEnd,u);
+ p[1]+=Math.sin(Math.PI*u)*clamp(Math.hypot(f.throwEnd[0]-f.pickup[0],f.throwEnd[2]-f.pickup[2])*.055,.3,4.6);return p;
 };
+function finishLiveField(f){
+ const bat=f.batter,oldOuts=G.outs;
+ const outs=(f.airOut?1:0)+(f.outRunner?1:0);G.outs=Math.min(3,G.outs+outs);
+ let runs=0,res='single',batterRun=f.runners.find(r=>r.start===-1);
+ const next=[null,null,null];
+ if(f.flight.hr){res='hr';runs=f.runners.length;}
+ else{
+  if(f.airOut)res=f.outRunner?'dp':f.flight.angle>.65?'popout':f.flight.angle>.28?'flyout':'lineout';
+  else if(f.outRunner===batterRun)res='groundout';
+  else if(f.outRunner&&f.outRunner.start>=0)res='fc';
+  else res=['single','double','triple'][clamp(batterRun?.dest??0,0,2)];
+  if(G.outs<3){
+   for(const rr of f.runners){if(rr===f.outRunner)continue;if(rr.dest===3)runs++;else next[rr.dest]=rr.player;}
+   if(f.airOut&&runs)res='sacfly';
+  }
+ }
+ G.bases=next;f.o.res=res;
+ const hit=['single','double','triple','hr'].includes(res);
+ if(res!=='sacfly')bat.ab++;if(hit){bat.h++;G.hits[playerBatting()?'p':'c']++;}
+ if(res==='hr')bat.hr++;bat.rbi+=runs;addRun(runs);
+ if(training){practiceStats.pitches++;if(hit){practiceStats.hits++;practiceStats.streak++;practiceStats.best=Math.max(practiceStats.best,practiceStats.streak);if(res==='hr')practiceStats.hr++;}else practiceStats.streak=0;}
+ RES_TEXT.fc='野手選択';showResult(res,runs,playerBatting()?hit||runs>0:outs>0);G.phase='fieldres';
+}
+function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&(f.elapsed||0)<Math.min(1.65,f.catchTime+.17);}
 drawField=function(){
   const f=G.field,cam=CAM_FIELD;
   ctx.save();if(isWide()){ctx.translate(0,VIEW.y);ctx.scale(1,VIEW.h/H);}
   ctx.drawImage(getBg(cam.key,cam),0,0,W,H);
   const bt=battingTeam(),ft=fieldingTeam(),actors=[];
   f.fielders.forEach((fl,i)=>{
-    const elapsed=f.t*f.dur,m=fl.motion;
-    const u=m?clamp((elapsed-m.delay)/m.duration,0,1):0;
-    const k=u*u*(3-2*u);
-    const x=m?lerp(fl.x0,m.tx,k):fl.x,z=m?lerp(fl.z0,m.tz,k):fl.z;
-    const speed=m?Math.hypot(m.dx,m.dz)*6*u*(1-u)/m.duration:0;
+    const elapsed=f.elapsed,m=fieldActorAt(fl,elapsed),{x,z,speed}=m;
     const ball=fieldBallPos(f,f.t),moving=speed>.25;
-    const throwing=fl===f.chaser&&f.throwEnd&&elapsed>=f.catchTime&&elapsed<f.catchTime+.36;
-    const receiving=(fl===f.chaser&&f.caught&&Math.abs(elapsed-f.catchTime)<.28)||(fl===f.first&&f.throwEnd&&Math.abs(elapsed-f.dur)<.30);
+    const throwing=fl===f.chaser&&!f.flight.hr&&elapsed>=f.catchTime+.1&&elapsed<f.release+.17;
+    const receiving=(fl===f.chaser&&f.caught&&Math.abs(elapsed-f.catchTime)<.22)||(fl===f.receiver&&Math.abs(elapsed-f.throwArrival)<.23);
     let dx=moving?m.dx:ball[0]-x,dz=moving?m.dz:ball[2]-z;
-    if(throwing){dx=19.4-x;dz=19.4-z;}
-    if(Math.hypot(dx,dz)<.05){dx=m?.dx||0;dz=m?.dz||-1;}
-    actors.push({z,draw:()=>chibiAt(cam,x,z,ft,{id:i,dx,dz,run:clamp(speed/6,0,1),glove:true,receiving,throwing,airborne:f.airborne,poseTime:elapsed-f.catchTime})});
+    if(throwing&&f.throwEnd){dx=f.throwEnd[0]-x;dz=f.throwEnd[2]-z;}
+    if(Math.hypot(dx,dz)<.05){dx=m.dx||0;dz=m.dz||-1;}
+    actors.push({z,draw:()=>chibiAt(cam,x,z,ft,{id:i,dx,dz,run:clamp(speed/6,0,1),glove:true,receiving,throwing,airborne:fl===f.receiver||f.airOut,poseTime:elapsed-f.catchTime-.1})});
   });
-  const runProgress=clamp((Math.min(f.t,1)*f.dur-.12)/4.15,0,1),rb=BASES_W[0];
-  actors.push({z:rb[1]*runProgress,draw:()=>chibiAt(cam,rb[0]*runProgress,rb[1]*runProgress,bt,{id:bt.idx,dx:1,dz:1,run:runProgress<1?1:0})});
-  f.initialBases.forEach((runner,i)=>{
-    if(!runner)return;const from=BASES_W[i],to=BASES_W[(i+1)%4];
-    const progress=f.isOut&&f.airborne?Math.min(.14,runProgress*.35)*Math.max(0,1-Math.max(0,f.t-1)*3):runProgress;
-    const x=lerp(from[0],to[0],progress),z=lerp(from[1],to[1],progress);
-    actors.push({z,draw:()=>chibiAt(cam,x,z,bt,{dx:to[0]-from[0],dz:to[1]-from[1],run:progress>0&&progress<1?1:0})});
-  });
+  for(const r of f.runners){
+    const elapsed=Math.min(f.elapsed,f.dur);
+    if(r===f.outRunner&&elapsed>=f.throwArrival+.22)continue;
+    const p=runnerPlace(r,elapsed);if(r.dest===3&&!p.moving&&elapsed>r.delay+(r.dest-r.start)*r.seconds+.12)continue;
+    actors.push({z:p.z,draw:()=>chibiAt(cam,p.x,p.z,bt,{id:Math.max(0,bt.lineup.indexOf(r.player)),dx:p.dx,dz:p.dz||.001,run:p.moving?1:0})});
+  }
   actors.sort((a,b)=>b.z-a.z).forEach(a=>a.draw());
   const bp=fieldBallPos(f,f.t),sh=proj(cam,bp[0],0,bp[2]),p=proj(cam,...bp);
-  if(sh)ellipse(sh.x,sh.y,3.5,1.8,'rgba(0,0,0,.35)');
-  if(p)ballSprite(p.x,p.y,clamp(p.s*.037,2.8,7));
-  if(f.o.res==='hr'&&f.t>=1)text('HOME RUN',W/2,210,33,'#fff1a0','center','#18375b',5);
+  if(!f.flight.hr||f.elapsed<f.catchTime){if(sh)ellipse(sh.x,sh.y,3.5,1.8,'rgba(0,0,0,.35)');if(p)ballSprite(p.x,p.y,clamp(p.s*.037,2.8,7));}
+  if(f.flight.hr&&f.elapsed>=f.catchTime)text('HOME RUN',W/2,210,33,'#fff1a0','center','#18375b',5);
   ctx.restore();
 };
 // On small screens keep batters and contact inside the central broadcast viewport.
@@ -2455,6 +2515,28 @@ drawBanner=function(){
  text(G.msg,x+w/2,by+band*.47,Math.min(38,w*.085),'#fff','center','#14284d',5);
  if(G.sub)text(G.sub,x+w/2,by+band*.79,Math.min(18,w*.043),'#fff1ba','center','#14284d',3);
  ctx.restore();
+};
+
+/* Live tactics controls. The throw/advance choice locks as the play develops. */
+const drawGameTacticsBase=drawGame;
+drawGame=function(){
+ drawGameTacticsBase();
+ if(G.phase!=='field'||!G.field)return;
+ const f=G.field,wide=isWide(),x=wide?leftEdge()+12:12,w=wide?-leftEdge()-24:W-24,y=VIEW.y+VIEW.h-(wide?145:124);
+ if(f.flight.hr)return;
+ const active=canPlanField(f);
+ const status=f.elapsed<f.catchTime?'打球を追っています':f.elapsed<f.release?'捕球・送球準備':f.elapsed<f.throwArrival?'返球中':'走塁・判定';
+ panelV2(x,y,w,112,12);
+ text(status,x+w/2,y+16,14,'#fff');
+ if(playerBatting()){
+   text(active?'走塁を判断！':'走塁指示 確定',x+w/2,y+38,12,UI.gold);
+   const bw=(w-24)/3;
+   ['hold','auto','go'].forEach((m,i)=>button(x+6+i*(bw+6),y+53,bw,43,['止まる','おまかせ','進塁'][i],()=>{if(canPlanField(f)){planField(f,m,f.throwBase);SFX.select();}},{on:f.runMode===m,col:active?'#225ca8':'#46566b',size:wide?12:14}));
+ }else{
+   text(active?'返球先を選択':'送球先：'+BASE_NAMES[f.throwBase],x+w/2,y+38,12,UI.gold);
+   const bw=(w-30)/4;
+   BASE_NAMES.forEach((n,i)=>button(x+6+i*(bw+6),y+53,bw,43,n,()=>{if(canPlanField(f)){planField(f,f.runMode,i);SFX.select();}},{on:f.throwBase===i,col:active?'#225ca8':'#46566b',size:wide?11:14}));
+ }
 };
 
 requestAnimationFrame(loop);
