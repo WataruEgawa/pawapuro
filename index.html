@@ -547,7 +547,7 @@ function cpuReadPitch(b,bat,D,balls,strikes){
  if(Math.random()>=clamp(swingP,.015,.95))return null;
  const speed=Math.max(0,(b.spd-125)/40);
  const corner=Math.max(0,edge-.45);
- const aimSigma=clamp(.47+(1-skill)*.66+brk*.055+corner*.17+speed*.13+(b.inZone?0:.20)-(bat.meet-.65)*.24,.38,1.18);
+ const aimSigma=clamp(.43+(1-skill)*.66+brk*.055+corner*.17+speed*.13+(b.inZone?0:.20)-(bat.meet-.65)*.24,.38,1.18);
  const timingSigma=clamp(.058+(1-skill)*.083+brk*.006+speed*.022+(b.inZone?0:.013),.042,.15);
  const dx=gauss()*aimSigma,dy=gauss()*aimSigma;
  const d=Math.hypot(dx,dy),dt=gauss()*timingSigma;
@@ -2311,13 +2311,16 @@ function judgeLiveField(f){
   f.catchJudged=true;announceLiveOut(f,'捕球！ アウト');
  }
  if(G.outs>=3)return;
+ const runner=f.runners.filter(r=>r.start<f.throwBase&&r.dest>=f.throwBase).sort((a,b)=>b.start-a.start)[0];
+ const arrival=runner?runner.delay+(f.throwBase-runner.start)*runner.seconds:Infinity;
+ if(!f.safeJudged&&!f.outRunner&&runner&&now>=arrival){
+  f.safeJudged=true;
+  popups.push({text:BASE_NAMES[f.throwBase]+' セーフ！',x:W/2,y:286,t:0,life:1.05,size:32,col:'#fff3c7',stroke:'#215a42'});
+ }
  if(!f.throwJudged&&now>=f.throwArrival){
   f.throwJudged=true;
-  if(f.outRunner){announceLiveOut(f,f.airOut?'タッチアウト！':BASE_NAMES[f.outBase]+' アウト！');}
-  else if(f.runners.some(r=>r.start<f.throwBase&&r.dest>=f.throwBase)){
-   popups.push({text:BASE_NAMES[f.throwBase]+' セーフ！',x:W/2,y:286,t:0,life:1.05,size:32,col:'#fff3c7',stroke:'#215a42'});
-   SFX.mitt();
-  }
+  if(f.outRunner)announceLiveOut(f,f.airOut?'タッチアウト！':BASE_NAMES[f.outBase]+' アウト！');
+  else SFX.mitt();
  }
 }
 function livePlayComplete(f){
@@ -2335,7 +2338,7 @@ function livePlayComplete(f){
  const last=activeRunners.reduce((v,r)=>Math.max(v,r.delay+(r.dest-r.start)*r.seconds),f.catchTime);
  return now>=Math.max(f.throwArrival,last);
 }
-function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&!f.throwJudged&&f.deadAt===undefined&&(f.elapsed||0)<(playerBatting()?Math.min(f.throwArrival,2.8,f.airOut?f.catchTime+.20:2.8):Math.max(.2,f.release-.04));}
+function canPlanField(f){return f&&!f.applied&&!f.flight.hr&&!f.throwJudged&&!f.safeJudged&&f.deadAt===undefined&&(f.elapsed||0)<(playerBatting()?Math.min(f.throwArrival,2.8,f.airOut?f.catchTime+.20:2.8):Math.max(.2,f.release-.04));}
 drawField=function(){
   const f=G.field,cam=CAM_FIELD;
   ctx.save();if(isWide()){ctx.translate(0,VIEW.y);ctx.scale(1,VIEW.h/H);}
