@@ -71,12 +71,23 @@ CPU側にも球団の特徴が反映されます。
 
 ## 動作確認
 
-Node.js 22 以降で `node --test tests/game.test.cjs` を実行すると、実際の `index.html` 内の試合処理を読み込み、投打、走塁、得点、試合終了までを検証できます。画面と音声はブラウザで確認してください。
+Node.js 22 以降で `node --test tests/game.test.cjs` を実行すると、実際の `index.html` 内の試合処理を読み込み、投打、走塁、得点、試合終了までを検証できます。全45選手の画像と各音源の収録も検査します。
+
+画面の確認には任意で Playwright を使えます。リポジトリのルートで上記のローカルサーバーを起動し、別のターミナルから `node tests/browser.cjs` を実行します。Playwright と Chromium のインストールが必要です。既存の Chromium を使う場合は `CHROMIUM_PATH` に実行ファイルのパスを、画面を保存する場合は `PAWAPURO_SCREENSHOTS` に保存先のディレクトリを指定します。
 
 ## 制作素材
 
 配布用の画像と音源はすべて同梱しています。以下は素材を作り直す場合の手順です。
 
-- 選手の頭部は5球団45人分を9方向から描き出し、ユニフォーム、グラブ、スパイクとともに試合中の3Dの関節位置に合わせて Canvas に描画します。Blender 4.3 と ImageMagick をインストールした環境で、リポジトリのルートから `blender -b -t 4 --python-exit-code 1 -P tools/mascots.py` を実行します。末尾に `-- cats` などを指定すると対象球団を絞れます。
+- 選手の頭部は5球団45人分を9方向から描き出し、ユニフォーム、グラブ、スパイクとともに試合中の3Dの関節位置に合わせて Canvas に描画します。Blender 4.3 と ImageMagick をインストールした環境で、リポジトリのルートから `blender -b -t 4 --python-exit-code 1 -P tools/mascots.py` を実行します。カットインと試合結果に使う選手別の画像は `blender -b -t 4 --python-exit-code 1 -P tools/portraits.py` で作成します。どちらも末尾に `-- cats` などを指定して対象球団を絞れます。
 - BGM の楽譜と編曲は `tools/music.py` に収録しています。Linux で Python 3、NumPy、FluidSynth の共有ライブラリ（libfluidsynth.so.3）、TimGM6mb、FFmpeg を用意し、`python3 tools/music.py` でステレオ音源を作成します。録音に使った [TimGM6mb](https://packages.debian.org/stable/soundfonts/timgm6mb-soundfont)（Tim Brechbill、David Bolton）は別途入手できます。効果音はゲーム内で Web Audio を使って合成します。
-- 見出し書体は [Dela Gothic One](https://github.com/syakuzen/DelaGothic) のサブセットです。Copyright 2020 The Dela Gothic Project Authors. [SIL Open Font License 1.1](assets/league/OFL.txt)
+
+### 書体
+
+画面用の書体はすべて SIL Open Font License 1.1 の下で配布されたフォントのサブセットです。表示文字を追加したときは、Google Fonts で取得した下記の書体の TTF ファイルを同じフォルダに置き、FontTools の `pyftsubset` が使える環境で `python3 tools/fonts.py フォルダ名` を実行します。
+
+| 使用箇所 | 書体 | ライセンス |
+| --- | --- | --- |
+| タイトルロゴ | [Dela Gothic One](https://github.com/google/fonts/tree/main/ofl/delagothicone) Regular | [The Dela Gothic Project Authors](assets/league/OFL.txt) |
+| 日本語の本文と見出し | [M PLUS 1p](https://github.com/google/fonts/tree/main/ofl/mplus1p) ExtraBold / Black | [The M+ Project Authors](assets/league/mplus1p-OFL.txt) |
+| スコア、球速、英字の見出し | [Barlow Semi Condensed](https://github.com/google/fonts/tree/main/ofl/barlowsemicondensed) Bold / Black Italic | [The Barlow Project Authors](assets/league/barlowsemicondensed-OFL.txt) |

@@ -296,7 +296,7 @@ match('Music follows the inning, runners, batting side and final whistle',()=>{
   endGame();assert.equal(wantedTrack(),null);
 });
 
-test('Every starter maps to a separate local turntable and both uniform and music assets ship',()=>{
+test('Every starter has a turntable and a portrait, and the game ships its kits and music',()=>{
   const canvas={style:{},getContext:noop,addEventListener:noop};
   const env=vm.createContext({
     performance,requestAnimationFrame:noop,setTimeout:noop,
@@ -306,9 +306,11 @@ test('Every starter maps to a separate local turntable and both uniform and musi
   game.runInContext(env);
   const paths=vm.runInContext(`
     loadSquads(...CLUBS);
+    for(const c of CLUBS)c.names.forEach((_,id)=>prepPortrait(c,id));
     Object.values(ART).map(im=>im.src)
   `,env);
   assert.equal(new Set(paths.filter(p=>p.endsWith('-views.webp'))).size,45);
+  assert.equal(new Set(paths.filter(p=>p.endsWith('-portrait.webp'))).size,45);
   assert.equal(paths.filter(p=>p.endsWith('-kit.webp')).length,5);
   for(const path of paths){
     const image=readFileSync(join(__dirname,'..',path));
@@ -317,4 +319,27 @@ test('Every starter maps to a separate local turntable and both uniform and musi
   for(const track of ['title','game','chance','defense','final']){
     assert.ok(readFileSync(join(__dirname,'../assets/music',track+'.mp3')).length>0);
   }
+});
+
+match('Introductions follow the batting order without delaying a delivery',()=>{
+  G.half='bot';startHalf();G.strikes=2;applyResult('strikeout');afterResult();
+  assert.equal(G.cpu.idx,1);
+  assert.equal(G.orderClock,0);
+  openHomeConfirm();update(.05);closeHomeConfirm();
+  assert.equal(G.orderClock,0);
+  until(()=>G.phase==='aim');
+  assert.ok(G.orderClock>0&&G.orderClock<.4);
+  playerThrow(0,0);
+  assert.equal(G.phase,'windup');
+  until(()=>G.phase==='pitch');
+  assert.equal(G.orderClock,null);
+});
+
+match('A home run and the result screen feature the player who earned it',()=>{
+  G.me.idx=3;G.bases=G.me.lineup.slice(0,3);
+  play({power:1.15,launch:.35,dir:.1});
+  until(()=>G.phase==='fieldres');
+  const card=popups.find(p=>p.result==='hr');
+  assert.equal(card.id,3);assert.equal(card.runs,4);
+  endGame();assert.equal(G.mvp,3);
 });
