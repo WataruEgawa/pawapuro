@@ -19,6 +19,7 @@ clubs = {
 }
 ink, snow, ivory, blush = '21142b', 'fffaff', 'fff1d2', 'ff7465'
 materials = {}
+realtime = False
 
 
 def material(col):
@@ -53,8 +54,10 @@ def paint(obj, col):
     return obj
 
 
-def oval(pos, size, col, lean=0):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=28, location=pos)
+def oval(pos, size, col, lean=0, *, detail=None):
+    segments = detail or (26 if max(size) > .76 else 14 if max(size) > .22 else 10)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=segments if realtime else 48,
+                                         ring_count=segments//2 if realtime else 28, location=pos)
     o = bpy.context.object
     o.scale = size
     o.rotation_euler.y = radians(lean)
@@ -63,13 +66,13 @@ def oval(pos, size, col, lean=0):
 
 def tuft(a, b, thickness, col):
     vec = Vector(b) - Vector(a)
-    bpy.ops.mesh.primitive_cone_add(vertices=40, radius1=thickness, radius2=.019,
+    bpy.ops.mesh.primitive_cone_add(vertices=16 if realtime else 40, radius1=thickness, radius2=.019,
                                   depth=vec.length, location=Vector(a) + vec / 2)
     o = bpy.context.object
     o.rotation_euler = vec.to_track_quat('Z', 'Y').to_euler()
     mod = o.modifiers.new('Soft tips', 'BEVEL')
     mod.width = .09
-    mod.segments = 5
+    mod.segments = 2 if realtime else 5
     return paint(o, col)
 
 
@@ -77,7 +80,9 @@ def line(points, radius, col):
     curve = bpy.data.curves.new('Stitch', 'CURVE')
     curve.dimensions = '3D'
     curve.bevel_depth = radius
-    curve.bevel_resolution = 4
+    curve.bevel_resolution = 0 if realtime else 4
+    if realtime:
+        curve.resolution_u = 2
     curve.use_fill_caps = True
     spline = curve.splines.new('BEZIER')
     spline.bezier_points.add(len(points)-1)
@@ -108,6 +113,9 @@ def hat(code):
         bpy.ops.object.text_add(location=(0, -.824, .652), rotation=(radians(64), 0, 0))
         o = bpy.context.object
         o.data.align_x = o.data.align_y = 'CENTER'
+        if realtime:
+            o.data.resolution_u = 4
+            o.data.bevel_resolution = 1
         o.data.body = code
         o.data.extrude = .024
         o.data.bevel_depth = .014
@@ -277,6 +285,9 @@ def gear(team, code):
     bpy.ops.object.text_add(location=(.384, -.857, .263), rotation=(pi/2, 0, .445))
     logo = bpy.context.object
     logo.data.align_x = logo.data.align_y = 'CENTER'
+    if realtime:
+        logo.data.resolution_u = 4
+        logo.data.bevel_resolution = 1
     logo.data.body = code or 'C'
     logo.data.size = .413
     logo.data.shear = .20

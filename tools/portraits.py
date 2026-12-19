@@ -33,13 +33,13 @@ def group(location, scale=1, angles=(0, 0, 0)):
 
 
 def bat_part(start, end, r1, r2, color):
-    bpy.ops.mesh.primitive_cone_add(vertices=64, radius1=r1, radius2=r2,
+    bpy.ops.mesh.primitive_cone_add(vertices=16 if m.realtime else 64, radius1=r1, radius2=r2,
                                   depth=end-start, location=(0, 0, (start+end)/2))
     obj = bpy.context.object
     m.paint(obj, color)
     bevel = obj.modifiers.new('Lacquer', 'BEVEL')
     bevel.width = min(.012, (end-start)/3)
-    bevel.segments = 3
+    bevel.segments = 1 if m.realtime else 3
 
 
 def grip(away):
