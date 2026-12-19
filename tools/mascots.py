@@ -151,7 +151,26 @@ coats = {
 }
 
 
+# Five reserve fielders followed by nine relief/rotation arms.
+for key, colors in {
+    'cats': 'c68140 614234 ffd871 778398 ed7543 f5b754 9f704c 9b8a8c fd8c40 674840 ffd9a6 9d5431 b9b4bf eb7f2a',
+    'gorillas': '785543 694f61 a77558 373249 62382e 916143 4f4169 3b314e 925536 452c29 65423f 492947 a2653c 182139',
+    'falcons': 'd04136 ba1947 a73339 901c49 f44a59 9b2637 c13248 e24338 9c414e 7f133b e4314c d16145 b73a37 ee122a',
+    'sharks': '448cb2 3189ce 5a64b4 14869a 28ccd1 435ea2 4098cb 279496 344c95 4ab9d6 23598a 1fa7b9 5299db 27397a',
+    'foxes': 'cc3e92 fa8477 c63c5c f79ebe e45397 ce3a71 e28164 aa3a90 e6658d fa7799 c35193 f04188 ff8978 dc2444'
+}.items():
+    coats[key] += ' ' + colors
+
+
 def details(slot):
+    if slot >= 10:
+        # Mix eyewear, piping and face paint. Each combination is also used
+        # by the real-time head and the field turntable.
+        styles = ((8, 5), (2, 3), (4, 7), (6, 2), (3, 5), (4, 5), (6, 7),
+                  (3, 7), (4, 6), (2, 7), (8, 7), (6, 5), (4, 8), (4, 9))
+        for style in styles[slot-10]:
+            details(style)
+        return
     for sign in (-1, 1):
         if slot in (2, 5):
             # Narrow stripes that follow the curvature of the cap.
@@ -204,7 +223,7 @@ def make_head(team, code, slot):
             tuft((i*.843, -.095, .454), (i*1.059, -.048, 1.116), .201, 'ff9991')
             oval((i*.117, -.882, -.319), (.184, .114, .135), white)
             if cat:
-                if slot in (1, 2, 5, 7):
+                if slot in (1, 2, 5, 7, 11, 14, 17, 19):
                     line([(i*.189, -.92, -.11), (i*.401, -.91, .064), (i*.616, -.819, -.10)], .036, ink)
                 else:
                     eyes(i, '904c14', -.849)
@@ -341,6 +360,9 @@ def render(name, folder, slot=1, kit=False):
     fur = coats[name].split()[slot-1]
     if slot > 1:
         scene.render.resolution_x = scene.render.resolution_y = 272
+    if slot >= 10:
+        scene.render.resolution_x = scene.render.resolution_y = 200
+        scene.cycles.samples = 7
     if kit:
         gear(name, code)
     else:
@@ -389,5 +411,5 @@ if __name__ == '__main__':
     with TemporaryDirectory(dir=Path.cwd()) as tmp:
         for key in keys:
             render(key, Path(tmp), kit=True)
-            for slot in (1, 9, 4, 2, 3, 5, 6, 7, 8):
+            for slot in range(1, 24):
                 render(key, Path(tmp), slot)

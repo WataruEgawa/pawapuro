@@ -98,14 +98,14 @@ for club, (_, m.cap, m.visor, code) in m.clubs.items():
 
 # The back of the jersey faces the camera during the follow-through. Share
 # the numbers across clubs and tint them with the cap color at draw time.
-for slot in range(1, 10):
+for slot in range(1, 24):
     begin()
     bpy.ops.object.text_add(location=(0, .845, .18), rotation=(pi/2, 0, pi))
     number = bpy.context.object
     number.data.align_x = number.data.align_y = 'CENTER'
     number.data.body = str(slot)
     number.data.resolution_u = 4
-    number.data.size = .96
+    number.data.size = .96 if slot < 10 else .67
     number.data.extrude = .044
     number.data.bevel_depth = .019
     number.data.bevel_resolution = 1
