@@ -30,6 +30,14 @@ async function check(browser,width,height){
     if(name&&output)await page.screenshot({path:join(output,name+'-'+width+'.png'),scale:'css'});
   };
   await page.evaluate(async()=>{await Promise.all([...document.fonts].map(f=>f.load()));});
+  const advanceTo=async phase=>page.evaluate(target=>{
+    for(let i=0;i<600&&G.phase!==target;i++){tNow+=1/60;update(1/60);}
+    if(G.phase!==target)throw Error('Expected '+target+', got '+G.phase);
+  },phase);
+  await page.evaluate(()=>{
+    const renderModels=window.drawPlateModels;
+    window.drawPlateModels=(...args)=>window.modelRendered=renderModels(...args);
+  });
   await render('title',60);
   await tap(210,wide?370:597);
   await render('teams',30);
@@ -60,10 +68,34 @@ async function check(browser,width,height){
   assert.equal(await page.evaluate(()=>G.phase),'banner');
   await page.waitForFunction(()=>BGM.active?.name==='game',null,{polling:50});
   await render('batting',119);
+  if(await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2'))){
+    assert.ok(await page.evaluate(()=>window.modelRendered),'WebGL models failed to render');
+  }
   await tap(wide?930:390,27);
   assert.ok(await page.evaluate(()=>homeConfirmOpen));
+  const frozen=await page.evaluate(()=>G.timer);
+  await render('pause',32);
+  const speedY=(wide?270:380)-5;
+  for(const i of [0,2,1]){
+    await tap((wide?480:210)+(i-1)*110,speedY);
+    assert.ok(await page.evaluate(i=>flySpeed===i&&localStorage.getItem('pawapuro.fly')===FLY_SPEEDS[i],i));
+  }
+  assert.equal(await page.evaluate(()=>G.timer),frozen);
   await page.keyboard.press('Escape');
   assert.ok(await page.evaluate(()=>!homeConfirmOpen));
+  await page.evaluate(()=>{
+    G.ball=createPitch('ストレート',.12,.4,139,0);
+    G.strikes=2;judgeNoSwing();
+  });
+  await render('called',33);
+  assert.equal(await page.evaluate(()=>G.msg),'見逃し三振');
+  await advanceTo('ready');
+  await page.evaluate(()=>{
+    window.savedGL=window.drawPlateModels;
+    window.drawPlateModels=undefined;
+  });
+  await render('fallback',28);
+  await page.evaluate(()=>window.drawPlateModels=window.savedGL);
   await page.evaluate(()=>{G.half='bot';startHalf();});
   await render('pitcher',40);
   await render('defense',75);
@@ -83,12 +115,27 @@ async function check(browser,width,height){
   await render('pitch',72);
   await page.evaluate(()=>{G.outs=0;G.phase='field';G.field=makeFieldPlay({power:.6,launch:.35,dir:.32});});
   await render('fly',48);
-  await render('catch',70);
+  await advanceTo('fieldres');
+  await render('catch',21);
   assert.ok(await page.evaluate(()=>G.resKind==='flyout'&&G.outs===1));
-  await render('next',62);
+  await advanceTo('ready');
+  await render('next',12);
+  await page.evaluate(()=>{
+    G.outs=2;G.strikes=2;G.ball=createPitch('フォーク',.25,1.3,148,0);
+    G.batAnim=.48;strikeSwingMiss();
+  });
+  await render('strikeout',38);
+  assert.ok(await page.evaluate(()=>isStrikeout()&&G.msg==='空振り三振'&&G.outs===3));
+  await advanceTo('change');
+  await render('change',44);
+  assert.ok(await page.evaluate(()=>G.msg==='チェンジ'&&G.outs===3));
+  await advanceTo('banner');
+  assert.ok(await page.evaluate(()=>G.half==='top'&&G.inning===2&&G.outs===0));
+
   await page.evaluate(()=>{newGame();G.me.idx=3;G.bases=G.me.lineup.slice(0,3);G.phase='field';
     G.field=makeFieldPlay({power:1.15,launch:.35,dir:.1});});
-  await render('homer',139);
+  await advanceTo('fieldres');
+  await render('homer',38);
   assert.equal(await page.evaluate(()=>G.resKind),'hr');
   await page.evaluate(()=>endGame());
   await render('result',30);

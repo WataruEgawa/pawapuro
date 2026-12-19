@@ -75,6 +75,7 @@ match('Timing directs contact, and power trades reach for exit speed',()=>{
   assert.ok(power.flight.speed>regular.flight.speed);
   assert.ok(swing(0,44).flight);
   swing(0,44,'power');assert.equal(G.history.at(-1).call,'空振り');
+  assert.equal(G.history.at(-1).missDirection,'球は左');
   G.strikes=2;swing(-.19);
   assert.equal(G.strikes,2);assert.equal(G.history.at(-1).call,'ファウル');
 });
@@ -215,7 +216,7 @@ match('Walk-off ends the game, a home run still scores every runner',()=>{
   assert.equal(totalC(),4);assert.equal(G.outcome,'lose');
 });
 
-match('A high fly uses a short cruise but preserves the catch across frame rates',()=>{
+match('The standard fly gives the player time to read the ball at 20, 30 and 60 fps',()=>{
   for(const dt of [1/60,1/30,1/20]){
     for(const launch of [.35,.65]){
       seed=33;newGame();G.half='bot';startHalf();
@@ -223,14 +224,15 @@ match('A high fly uses a short cruise but preserves the catch across frame rates
       assert.ok(f.airOut&&canPlanField(f));
       assert.equal(fieldRate(f),1);
       let frames=0,peak=0;
-      while(f.elapsed<f.catchTime&&frames<200){
+      while(f.elapsed<f.catchTime&&frames<300){
         assert.equal(G.outs,0);
-        if(f.catchTime-f.elapsed<.2)assert.equal(fieldRate(f),1);
+        if(f.catchTime-f.elapsed<.38)assert.equal(fieldRate(f),1);
         peak=Math.max(peak,fieldRate(f));
         update(dt);frames++;
       }
-      assert.ok(peak>2.5);
-      assert.ok(frames*dt>1.5&&frames*dt<2.0);
+      assert.ok(peak>1.4&&peak<1.9);
+      const expected=launch===.35?2.57:3.20;
+      assert.ok(Math.abs(frames*dt-expected)<.065);
       assert.equal(G.outs,1);
       assert.equal(G.resKind,launch===.35?'flyout':'popout');
       update(.05);
@@ -342,4 +344,110 @@ match('A home run and the result screen feature the player who earned it',()=>{
   const card=popups.find(p=>p.result==='hr');
   assert.equal(card.id,3);assert.equal(card.runs,4);
   endGame();assert.equal(G.mvp,3);
+});
+
+
+match('Changing fly speed preserves the catch, fielders and runner decisions',()=>{
+  const times=[],outcomes=[];
+  for(const speed of [0,1,2]){
+    seed=33;newGame();G.bases[2]=G.me.lineup[5];
+    setFlySpeed(speed);
+    const f=play({power:.6,launch:.35,dir:.32});
+    planField(f,'go',3);
+    let ticks=0;
+    while(f.elapsed<f.catchTime&&ticks<360){update(1/60);ticks++;}
+    times.push(ticks);
+    until(()=>G.phase==='fieldres');
+    outcomes.push([f.catchTime,f.chaser.lab,f.pickup,G.resKind,G.outs,totalP()]);
+  }
+  assert.ok(times[0]>times[1]&&times[1]>times[2]);
+  assert.deepEqual(outcomes[0],outcomes[1]);assert.deepEqual(outcomes[1],outcomes[2]);
+});
+
+match('The pitcher releases at the flight origin and recovers without a second ball',()=>{
+  assert.ok(Math.hypot(...V3.sub(pitcherRig(.899999).ball,RELEASE))<.0001);
+  assert.equal(pitcherRig(.90).ball,null);
+  for(const recovery of [0,.33,.66,1])assert.equal(pitcherRig(1,recovery).ball,null);
+  for(const joint of ['hip','head','shoulder','glove']){
+    assert.ok(Math.hypot(...V3.sub(pitcherRig(1,1)[joint],pitcherRig(0)[joint]))<1e-6);
+  }
+  for(const x of [-1,0,1])for(const y of [-1,0,1]){
+    const aim=zoneToWorld(x,y);
+    const {bat}=batterRig(.48,aim,G.me);
+    const reach=V3.dot(bat.dir,V3.sub(aim,bat.base));
+    assert.ok(reach>.2&&reach<.85);
+    assert.ok(Math.hypot(...V3.sub(aim,at3(bat.base,bat.dir,reach)))<1e-8);
+  }
+});
+
+match('Swinging and looking strikeouts hold their call, then change sides only after out three',()=>{
+  for(const miss of [true,false]){
+    newGame();G.strikes=2;G.outs=miss?2:0;
+    G.ball=createPitch('カーブ',.1,.45,144,0);
+    if(miss)strikeSwingMiss();else judgeNoSwing();
+    assert.ok(isStrikeout());
+    assert.equal(G.msg,miss?'空振り三振':'見逃し三振');
+    assert.equal(G.outs,miss?3:1);
+    for(let i=0;i<90;i++)update(1/60);
+    assert.equal(G.phase,'result');
+    until(()=>!isStrikeout());
+    assert.equal(G.phase,miss?'change':'ready');
+    assert.equal(G.me.idx,1);
+    if(miss){
+      assert.equal(G.msg,'チェンジ');
+      for(let i=0;i<90;i++)update(1/60);
+      assert.equal(G.phase,'change');
+      until(()=>G.phase==='banner');
+      assert.equal(G.half,'bot');assert.equal(G.outs,0);
+    }
+  }
+});
+
+match('The last out announces the end when the home half is unnecessary or finished',()=>{
+  for(const half of ['top','bot']){
+    newGame();G.inning=G.innings;G.half=half;startHalf();
+    if(half==='top')G.score.c[0]=1;
+    G.outs=2;G.strikes=2;G.ball=createPitch('ストレート',0,0,138,0);
+    judgeNoSwing();until(()=>G.phase==='change');
+    assert.equal(G.msg,'試合終了');assert.ok(lastSide());
+    until(()=>scene==='end');assert.equal(G.half,half);
+  }
+});
+
+match('Even tall pop-ups stay clear of the status bar and the play controls',()=>{
+  for(const wide of [true,false]){
+    window.innerWidth=wide?1150:390;
+    window.innerHeight=wide?540:844;
+    resize();
+    for(const power of [.6,.9,1.18])for(const dir of [-.96,0,.96]){
+      const f=play({power,launch:1,dir});
+      for(let t=0;t<f.catchTime;t+=.05){
+        f.elapsed=t;
+        const p=proj(fieldCamera(f),...fieldBallPos(f,f.t));
+        assert.ok(p.x>leftEdge()+12&&p.x<rightEdge()-12);
+        assert.ok(p.y>VIEW.y+155&&p.y<VIEW.y+VIEW.h-104);
+      }
+    }
+  }
+});
+
+test('The compressed mesh archive covers both squads in every matchup',()=>{
+  const env=vm.createContext({window:{}});
+  vm.runInContext(readFileSync(join(__dirname,'../assets/league/meshes.js'),'utf8'),env);
+  const {parts,meshes}=env.window.leagueModels;
+  for(const key of ['cats','gorillas','falcons','sharks','foxes']){
+    for(let i=1;i<=9;i++)assert.ok(parts[key+'/head'+i]?.length);
+    for(const item of ['grip','shirt','shoe'])assert.ok(parts[key+'/'+item]?.length);
+  }
+  for(let i=1;i<=9;i++)assert.ok(parts['number'+i]?.length);
+  for(const item of ['bat','ball','sphere','glove'])assert.ok(parts[item]?.length);
+  for(const recipe of Object.values(parts)){
+    for(const [index] of recipe)assert.ok(meshes[index]);
+  }
+  for(const mesh of meshes){
+    const data=Buffer.from(mesh,'base64'),count=data.readUInt16LE(0),start=2+10*count;
+    assert.ok(start<data.length);
+    assert.equal((data.length-start)%6,0);
+    for(let j=start;j<data.length;j+=2)assert.ok(data.readUInt16LE(j)<count);
+  }
 });
