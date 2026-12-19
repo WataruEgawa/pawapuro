@@ -110,7 +110,7 @@ def render(name, slot, path):
         m.make_head(name, code, slot)
     with group((.061, .054, -1.265), .634, (.015, .108, -.21)):
         m.gear(name, code)
-    if slot == 9:
+    if slot == 9 or slot >= 15:
         pitch()
     else:
         at_bat(slot)
@@ -139,5 +139,5 @@ if __name__ == '__main__':
     keys = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else m.clubs
     with TemporaryDirectory() as tmp:
         for club in keys:
-            for index in (1, 9, 4, 2, 3, 5, 6, 7, 8):
+            for index in range(1, 24):
                 render(club, index, Path(tmp)/'player.png')

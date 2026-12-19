@@ -165,8 +165,8 @@
       gl.uniformMatrix3fv(uni.camera,false,[0,1,2].flatMap(i=>[R[i],U[i],F[i]]));
       gl.uniform4f(uni.viewport,2*f/w,2*f/h,2*(cx-x)/w-1,1-2*(cy-y)/h);
       gl.uniform3fv(uni.eye,pos);
-      player(pitchTeam,8,pitchPose);
-      player(batTeam,batTeam.idx,batPose);
+      player(pitchTeam,pitchTeam.pitcher.id,pitchPose);
+      player(batTeam,batTeam.lineup[batTeam.idx].id,batPose);
     };
   }
 

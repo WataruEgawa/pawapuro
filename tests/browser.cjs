@@ -41,7 +41,7 @@ async function check(browser,width,height){
   await render('title',60);
   await tap(210,wide?370:597);
   await render('teams',30);
-  await tap(wide?894:357,78);
+  await tap(wide?548:357,wide?443:322);
   assert.ok(await page.evaluate(()=>showLineup));
   for(let i=0;i<5;i++){
     assert.equal(await page.evaluate(()=>clubIndex),i);
@@ -61,9 +61,34 @@ async function check(browser,width,height){
   await tap(wide?920:382,26);
   assert.ok(await page.evaluate(()=>!soundOn&&bgmOn));
   await tap(wide?920:382,26);
-  await tap(210,wide?485:706);
+  // Select the Sharks via their banner row. Their ace has all six directions.
+  await tap(wide?800:210,wide?325:558);
+  assert.equal(await page.evaluate(()=>clubIndex),3);
+  await render('sharks',27);
+  const primary=()=>tap(wide?774:210,wide?485:710);
+  await primary();
   await render('setup');
   await tap(wide?710:210,wide?341:628);
+  await render('staff');
+  assert.equal(await page.evaluate(()=>menuStage),'order');
+  await tap(128,wide?174:168);
+  await render('starter');
+  assert.equal(await page.evaluate(()=>focusId),14);
+  await primary();
+  assert.equal(await page.evaluate(()=>orderTeam.pitcher.id),14);
+  await render(null);
+  await tap(210,84);
+  await render('lineup');
+  await tap(wide?380:333,84);
+  await render('bench');
+  await primary();
+  await render('replacement');
+  assert.equal(await page.evaluate(()=>orderTeam.lineup[0].id),12);
+  await tap(wide?630:116,wide?420:716);
+  await render('swap');
+  assert.equal(await page.evaluate(()=>orderTeam.lineup[1].id),12);
+  await primary();
+  assert.ok(await page.evaluate(()=>G.me.pitcher.id===14&&G.me.lineup[1].id===12));
   await render('intro',39);
   assert.equal(await page.evaluate(()=>G.phase),'banner');
   await page.waitForFunction(()=>BGM.active?.name==='game',null,{polling:50});
@@ -100,13 +125,30 @@ async function check(browser,width,height){
   await render('pitcher',40);
   await render('defense',75);
   await page.waitForFunction(()=>BGM.active?.name==='defense',null,{polling:50});
-  for(let i=0;i<6;i++){
-    const x=wide?760+125*(i%2):70+136*(i%3);
-    const y=wide?355+70*Math.floor(i/2):670+54*Math.floor(i/3);
-    await tap(x,y);
+  await tap(wide?242:350,wide?250:590);
+  await render('bullpen',10);
+  assert.ok(await page.evaluate(()=>bullpenOpen&&G.phase==='aim'));
+  await tap(122,92);
+  await render('bullpen-ace');
+  await primary();
+  await render('relief',42);
+  assert.ok(await page.evaluate(()=>G.phase==='relief'&&G.me.pitcher.id===8&&G.me.retired.includes(14)));
+  await advanceTo('aim');
+  await render('dial');
+  const [cx,cy,rx,ry]=wide?[153,399,92,94]:[210,657,132,67];
+  const directions=[[0,-1],[1,0],[1,1],[0,1],[-1,0],[-1,1]];
+  for(const [i,[dx,dy]] of directions.entries()){
+    await tap(cx+rx*dx,cy+ry*dy);
     assert.equal(await page.evaluate(()=>G.me.pitcher.arsenal.indexOf(G.selPitch)),i);
     await render('pitch-'+(i+1),10);
   }
+  // Start at the baseball and drag upwards. Selecting never throws the pitch.
+  const px=x=>box.x+x*box.width/(wide?960:420),py=y=>box.y+y*box.height/(wide?540:760);
+  await page.mouse.move(px(cx),py(cy));await page.mouse.down();
+  await page.mouse.move(px(cx),py(cy-ry),{steps:5});await page.mouse.up();
+  assert.ok(await page.evaluate(()=>G.selPitch==='ストレート'&&G.phase==='aim'&&!G.charge));
+  await page.keyboard.press('z');
+  assert.equal(await page.evaluate(()=>G.selPitch),'シンカー');
   await page.keyboard.down('Space');
   await render('release',49);
   await page.keyboard.up('Space');

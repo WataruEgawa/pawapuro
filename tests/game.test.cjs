@@ -251,7 +251,7 @@ match('Lineup and opponent selectors keep the two teams distinct',()=>{
     menuKey('arrowright');
     assert.notEqual(clubIndex,opponentIndex);
   }
-  menuKey('enter');
+  menuKey('enter');assert.equal(menuStage,'order');menuKey('enter');
   assert.equal(G.me.key,'foxes');assert.notEqual(G.cpu.key,G.me.key);
   assert.equal(G.me.pitcher.name,G.me.lineup[8].name);
 });
@@ -298,7 +298,7 @@ match('Music follows the inning, runners, batting side and final whistle',()=>{
   endGame();assert.equal(wantedTrack(),null);
 });
 
-test('Every starter has a turntable and a portrait, and the game ships its kits and music',()=>{
+test('Every roster member has a turntable and a portrait, and the game ships its kits and music',()=>{
   const canvas={style:{},getContext:noop,addEventListener:noop};
   const env=vm.createContext({
     performance,requestAnimationFrame:noop,setTimeout:noop,
@@ -311,9 +311,10 @@ test('Every starter has a turntable and a portrait, and the game ships its kits 
     for(const c of CLUBS)c.names.forEach((_,id)=>prepPortrait(c,id));
     Object.values(ART).map(im=>im.src)
   `,env);
-  assert.equal(new Set(paths.filter(p=>p.endsWith('-views.webp'))).size,45);
-  assert.equal(new Set(paths.filter(p=>p.endsWith('-portrait.webp'))).size,45);
+  assert.equal(new Set(paths.filter(p=>p.endsWith('-views.webp'))).size,115);
+  assert.equal(new Set(paths.filter(p=>p.endsWith('-portrait.webp'))).size,115);
   assert.equal(paths.filter(p=>p.endsWith('-kit.webp')).length,5);
+  assert.equal(paths.filter(p=>p.endsWith('-banner.webp')).length,5);
   for(const path of paths){
     const image=readFileSync(join(__dirname,'..',path));
     assert.equal(image.toString('ascii',8,12),'WEBP',path);
@@ -436,10 +437,10 @@ test('The compressed mesh archive covers both squads in every matchup',()=>{
   vm.runInContext(readFileSync(join(__dirname,'../assets/league/meshes.js'),'utf8'),env);
   const {parts,meshes}=env.window.leagueModels;
   for(const key of ['cats','gorillas','falcons','sharks','foxes']){
-    for(let i=1;i<=9;i++)assert.ok(parts[key+'/head'+i]?.length);
+    for(let i=1;i<=23;i++)assert.ok(parts[key+'/head'+i]?.length);
     for(const item of ['grip','shirt','shoe'])assert.ok(parts[key+'/'+item]?.length);
   }
-  for(let i=1;i<=9;i++)assert.ok(parts['number'+i]?.length);
+  for(let i=1;i<=23;i++)assert.ok(parts['number'+i]?.length);
   for(const item of ['bat','ball','sphere','glove'])assert.ok(parts[item]?.length);
   for(const recipe of Object.values(parts)){
     for(const [index] of recipe)assert.ok(meshes[index]);
@@ -450,4 +451,123 @@ test('The compressed mesh archive covers both squads in every matchup',()=>{
     assert.equal((data.length-start)%6,0);
     for(let j=start;j<data.length;j+=2)assert.ok(data.readUInt16LE(j)<count);
   }
+});
+
+match('Every club has 13 fielders and 10 pitchers with distinct pitch mixes and five grades of form',()=>{
+  const leaguePitches=new Set();
+  for(const c of CLUBS){
+    const team=makeClubTeam(c,true,74223);
+    assert.equal(team.roster.length,23);
+    assert.equal(new Set(team.roster.map(p=>p.name)).size,23);
+    const arms=team.roster.filter(p=>p.arsenal);
+    assert.equal(arms.length,10);
+    assert.equal(new Set(arms.map(p=>p.arsenal.slice().sort().join())).size,10);
+    assert.equal(arms.filter(p=>p.role==='先発').length,4);
+    for(const b of team.roster){
+      assert.ok(SKILLS[b.skill]&&FORM[b.form]);
+      assert.ok(b.meet>0&&b.power>0&&b.speed>0);
+    }
+    for(const p of arms){
+      assert.ok(p.arsenal.includes('ストレート'));
+      G.me=team;setPitcher(team,p.id);
+      const spokes=wheelLayout().nodes;
+      assert.equal(new Set(spokes.map(n=>n.key)).size,p.arsenal.length);
+      for(const {type,dx,dy} of spokes){
+        leaguePitches.add(type);
+        const delta=pitchBreak(type,p.breakScale);
+        assert.equal(Math.sign(delta.x),dx);
+        assert.equal(type==='ストレート'?-1:Math.abs(delta.y)<1.4?0:1,dy);
+      }
+    }
+  }
+  assert.equal(leaguePitches.size,Object.keys(PITCHES).length);
+});
+
+match('Pregame form is stable while browsing and affects contact and pitching',()=>{
+  const club=CLUBS[1],days=Array.from({length:55},(_,i)=>makeClubTeam(club,true,1+i));
+  const fielders=days.map(t=>t.roster[1]).sort((a,b)=>a.form-b.form);
+  const pitchers=days.map(t=>t.pitcher).sort((a,b)=>a.form-b.form);
+  assert.equal(fielders[0].form,0);assert.equal(fielders.at(-1).form,4);
+  assert.ok(fielders[0].meet<fielders.at(-1).meet);
+  assert.ok(pitchers[0].maxSpd<pitchers.at(-1).maxSpd);
+  assert.ok(pitchScatter(pitchers[0],0)>pitchScatter(pitchers.at(-1),0));
+  stage('order');const sheet=orderTeam;chooseTab('打順');moveOrder(1);
+  assert.equal(orderTeam.lineup[1].id,0);
+  assert.ok(!replaceFielder(sheet,1,9));assert.ok(replaceFielder(sheet,1,12));
+  assert.ok(!replaceFielder(sheet,5,12));assert.ok(!replaceFielder(sheet,8,9));
+  setPitcher(sheet,21);menuBack();menuAdvance();
+  assert.equal(orderTeam,sheet);confirmRoster();
+  assert.equal(G.me.pitcher.id,21);assert.equal(G.me.lineup[8],G.me.pitcher);
+  assert.equal(playerId(G.me,defender(G.me,'中')),12);
+  assert.equal(spotlightKey(G.me,1),'cats-13-portrait');
+  assert.equal(new Set(G.me.lineup.map(p=>p.pos)).size,9);
+});
+
+match('The bullpen freezes play, preserves the count and locks out a replaced pitcher',()=>{
+  G.half='bot';startHalf();beginPitch();
+  G.outs=1;G.strikes=2;G.balls=1;
+  const runner=G.bases[1]=G.cpu.lineup[1],before=G.me.pitcher;
+  recordPitch(createPitch('カーブ',0,0,140,0),'空振り');
+  G.charge={id:7,elapsed:.28};openBullpen();assert.ok(!bullpenOpen);
+  G.charge=null;openBullpen();assert.ok(bullpenOpen);
+  update(.25);assert.equal(G.timer,0);focusId=22;confirmRoster();
+  assert.equal(G.phase,'relief');assert.equal(G.me.pitcher.id,22);
+  assert.equal(G.me.pitcher.pitches,0);assert.equal(G.me.pitcher.stamina,1);
+  assert.equal(before.pitches,1);assert.equal(G.me.lineup[8],G.me.pitcher);
+  until(()=>G.phase==='aim');
+  assert.equal(G.bases[1],runner);assert.deepEqual([G.balls,G.strikes,G.outs],[1,2,1]);
+  assert.equal(G.history.length,1);assert.equal(G.selPitch,'ストレート');
+  assert.ok(!setPitcher(G.me,before.id,true));
+  const missing=Object.keys(PITCHES).find(k=>!G.me.pitcher.arsenal.includes(k));
+  selectPitch(missing);assert.equal(G.selPitch,'ストレート');
+  const pitch=G.me.pitcher.arsenal[1];selectPitch(pitch);playerThrow(0,.45);
+  assert.equal(G.ball.type,pitch);assert.ok(G.me.pitcher.stamina<1);
+});
+
+match('The CPU responds to fatigue and uses its closer to protect a late lead',()=>{
+  G.cpu.pitcher.stamina=.33;beginPitch();
+  assert.equal(G.phase,'relief');
+  assert.equal(G.cpu.retired[0],8);
+  until(()=>G.phase==='windup');
+  assert.ok(G.cpu.pitcher.arsenal.includes(G.ball.type));
+  newGame();G.inning=G.innings;G.score.c[0]=2;startHalf();beginPitch();
+  assert.equal(G.cpu.pitcher.role,'抑え');
+});
+
+match('A home run estimates carry beyond the wall and keeps all four runs through the celebration',()=>{
+  G.bases=G.me.lineup.slice(1,4);
+  const f=play({power:1.15,launch:.35,dir:.1});
+  until(()=>f.applied);
+  assert.ok(f.flight.projected>Math.hypot(f.pickup[0],f.pickup[2]));
+  assert.equal(homerCall(4),'満塁ホームラン');
+  for(let i=0;i<180;i++)update(1/60);
+  assert.equal(G.phase,'fieldres');assert.equal(totalP(),4);
+  until(()=>G.phase==='ready');assert.equal(totalP(),4);
+  newGame();G.half='bot';G.inning=G.innings;G.score.c[0]=2;
+  assert.equal(homerCall(2),'サヨナラ2ランホームラン');
+});
+
+match('Two-strike skills, heavy pitches and stamina savings affect the matchup',()=>{
+  const b={...G.me.lineup[0],meet:.6,skill:'粘り打ち'},p=G.cpu.pitcher;
+  p.skill='奪三振';
+  const contact=contactSkill(b),spin=pitchSpin(p,'カーブ'),power=slugging(b,'meet',0);
+  G.strikes=2;
+  assert.ok(contactSkill(b)>contact);
+  assert.ok(pitchSpin(p,'カーブ')>spin);
+  p.skill='重い球';assert.ok(slugging(b,'meet',0)<power);
+  const economical={...p,skill:'省エネ'};
+  spendArm(economical,'カーブ');spendArm(p,'カーブ');
+  assert.ok(economical.stamina>p.stamina);
+});
+
+match('MVP uses roster identities for a reserve starter and a replaced pitcher',()=>{
+  assert.ok(replaceFielder(G.me,0,12));
+  G.me.lineup[0].hr=1;endGame();
+  assert.equal(G.mvp,12);
+  newGame();G.half='bot';startHalf();G.strikes=2;
+  const starter=G.me.pitcher;
+  G.ball=createPitch('ストレート',0,0,140,0);
+  judgeNoSwing();assert.equal(starter.strikeouts,1);
+  assert.ok(setPitcher(G.me,22,true));endGame();
+  assert.equal(G.mvp,starter.id);
 });
