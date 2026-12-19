@@ -46,7 +46,7 @@ async function check(browser,width,height){
   }
   await page.keyboard.press('Escape');
   await render(null,15);
-  await page.waitForFunction(()=>BGM.active?.name==='title');
+  await page.waitForFunction(()=>BGM.active?.name==='title',null,{polling:50});
   await tap(wide?849:309,26);
   assert.ok(await page.evaluate(()=>!bgmOn&&!BGM.active));
   await tap(wide?849:309,26);
@@ -58,7 +58,7 @@ async function check(browser,width,height){
   await tap(wide?710:210,wide?341:628);
   await render('intro',39);
   assert.equal(await page.evaluate(()=>G.phase),'banner');
-  await page.waitForFunction(()=>BGM.active?.name==='game');
+  await page.waitForFunction(()=>BGM.active?.name==='game',null,{polling:50});
   await render('batting',119);
   await tap(wide?930:390,27);
   assert.ok(await page.evaluate(()=>homeConfirmOpen));
@@ -67,7 +67,7 @@ async function check(browser,width,height){
   await page.evaluate(()=>{G.half='bot';startHalf();});
   await render('pitcher',40);
   await render('defense',75);
-  await page.waitForFunction(()=>BGM.active?.name==='defense');
+  await page.waitForFunction(()=>BGM.active?.name==='defense',null,{polling:50});
   for(let i=0;i<6;i++){
     const x=wide?760+125*(i%2):70+136*(i%3);
     const y=wide?355+70*Math.floor(i/2):670+54*Math.floor(i/3);
