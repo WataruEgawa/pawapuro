@@ -100,7 +100,7 @@ async function check(browser,width,height){
   assert.ok(await page.evaluate(()=>homeConfirmOpen));
   const frozen=await page.evaluate(()=>G.timer);
   await render('pause',32);
-  const speedY=(wide?270:380)-5;
+  const speedY=(wide?270:380)+26;
   for(const i of [0,2,1]){
     await tap((wide?480:210)+(i-1)*110,speedY);
     assert.ok(await page.evaluate(i=>flySpeed===i&&localStorage.getItem('pawapuro.fly')===FLY_SPEEDS[i],i));
@@ -182,6 +182,79 @@ async function check(browser,width,height){
   await page.evaluate(()=>endGame());
   await render('result',30);
   assert.equal(await page.evaluate(()=>G.mvp),3);
+
+  // Real touch drags on the Canvas, including cancellation and a pitch taken
+  // while holding the pad. The loop stays frozen between explicit steps.
+  const cdp=await page.context().newCDPSession(page);
+  const touch=(type,...points)=>cdp.send('Input.dispatchTouchEvent',{
+    type,touchPoints:points.map(([x,y],id)=>({x:px(x),y:py(y),id}))
+  });
+  const leftPad=wide?[117,455]:[109,693],rightPad=wide?[843,455]:[311,693];
+  const time=()=>tap(wide?930:390,27);
+  const selectPausedMode=i=>tap((wide?480:210)-42+82*i,(wide?270:380)-87);
+  await page.keyboard.press('Enter');
+  await render(null);
+  assert.equal(await page.evaluate(()=>batControl),'both');
+  await tap(332,wide?495:716);
+  assert.equal(await page.evaluate(()=>batControl),'right');
+  await page.reload();
+  await render('one-hand-title',60);
+  assert.equal(await page.evaluate(()=>batControl),'right');
+  await tap(210,wide?434:655);
+  await render('right-pad');
+  assert.ok(await page.evaluate(()=>training&&PAD.x>ZC.x));
+  await tap(rightPad[0]+50,wide?352:614);
+  assert.ok(await page.evaluate(()=>swingMode==='power'&&!G.practice));
+  await touch('touchStart',rightPad);
+  await touch('touchMove',[rightPad[0]+38,rightPad[1]-18]);
+  assert.ok(await page.evaluate(()=>G.cursor.x>ZC.x&&G.cursor.y<ZC.y&&!G.practice));
+  await touch('touchCancel');
+  assert.ok(await page.evaluate(()=>!G.practice&&activePointers.size===0));
+  await touch('touchStart',rightPad);
+  await advanceTo('pitch');
+  await page.evaluate(()=>{
+    G.ball=createPitch('ストレート',0,0,140,0);
+    G.ball.t=1-SWING_LEAD/G.ball.dur;
+    draw();
+  });
+  assert.ok(await page.evaluate(()=>!G.swing));
+  await touch('touchEnd');
+  assert.ok(await page.evaluate(()=>G.swing.mode==='power'&&Math.abs(G.swing.dt)<.001));
+  await advanceTo('contact');
+
+  await page.evaluate(()=>newGame());
+  await advanceTo('ready');
+  await render(null);
+  await time();await render(null);await selectPausedMode(1);
+  await page.keyboard.press('Escape');
+  await render('left-pad');
+  assert.ok(await page.evaluate(()=>!training&&batControl==='left'&&PAD.x<ZC.x));
+  await touch('touchStart',leftPad);
+  await advanceTo('pitch');
+  await advanceTo('ready');
+  await advanceTo('pitch');
+  await touch('touchEnd');
+  assert.ok(await page.evaluate(()=>!G.swing));
+  await touch('touchStart',leftPad);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await touch('touchEnd');
+  assert.ok(await page.evaluate(()=>!G.swing));
+  await render(null);
+  await tap(...leftPad);
+  assert.ok(await page.evaluate(()=>G.swing?.early));
+
+  await advanceTo('ready');
+  await time();await render(null);await selectPausedMode(0);
+  await page.keyboard.press('Escape');
+  await advanceTo('pitch');
+  await render(null);
+  await tap(...leftPad);
+  assert.ok(await page.evaluate(()=>batControl==='both'&&!G.swing));
+  await touch('touchStart',leftPad);
+  await touch('touchStart',leftPad,[rightPad[0],rightPad[1]+20]);
+  assert.ok(await page.evaluate(()=>G.swing?.early));
+  await touch('touchEnd');
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Browser checks passed at '+width+' × '+height);
