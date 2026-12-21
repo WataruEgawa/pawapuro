@@ -504,6 +504,7 @@ let tNow = 0;
 
 function newGame(plan=null){
   training=false; swingMode='meet'; homeConfirmOpen=false;
+  activePointers.clear();
   particles.length=popups.length=buttons.length=0; shake=flash=0;
   applyClubs();
   const me=plan||makeClubTeam(TEAM_ME,true);
@@ -608,6 +609,8 @@ function resetPlate(){
   G.aim={zx:0,zy:0}; G.batAnim=0; G.practice=false;
 }
 function recordPitch(b,call){
+  // Holding through the pitch takes it. The next pitch needs a new press.
+  if(oneHanded())activePointers.clear();
   const pit=fieldingTeam().pitcher;
   pit.pitches++;
   pit.recent.push(b);
@@ -850,6 +853,19 @@ const input = {keys:{}};
 const buttons = [];
 function toLogical(e){ const r=cv.getBoundingClientRect(); return {x:(e.clientX-r.left)/SCALE+VIEW.x, y:(e.clientY-r.top)/SCALE+VIEW.y}; }
 const activePointers = new Map();
+const BAT_CONTROLS={both:'両手',left:'片手・左',right:'片手・右'};
+let batControl='both';
+try{
+  const saved=localStorage.getItem('pawapuro.batControl');
+  if(Object.hasOwn(BAT_CONTROLS,saved))batControl=saved;
+}catch(_){}
+const oneHanded=()=>batControl!=='both';
+function setBatControl(mode){
+  activePointers.clear();
+  batControl=mode;
+  try{localStorage.setItem('pawapuro.batControl',mode);}catch(_){}
+}
+const battingPhases=['ready','windup','pitch','after'];
 function overPlate(p){return Math.abs(p.x-ZC.x)<ZC.hw*2.55&&Math.abs(p.y-ZC.y)<ZC.hh*1.95;}
 function moveCursor(p){G.cursor.x=p.x;G.cursor.y=p.y;clampCursor();}
 cv.addEventListener('pointerdown',e=>{
@@ -864,6 +880,7 @@ cv.addEventListener('pointerdown',e=>{
   if(G.phase==='aim'&&overPlate(p)&&!G.charge&&wheelDrag===null){
     setAim(p); G.charge={id:e.pointerId,elapsed:0};
   }else if(playerBatting()&&!G.swing&&!G.field){
+    if(oneHanded()&&(!battingPhases.includes(G.phase)||activePointers.size))return;
     const pad=inPad(p);
     if(pad)padSet(p);
     else if(e.pointerType==='mouse'){doSwing(e.button===2?'power':swingMode);return;}
@@ -883,7 +900,7 @@ cv.addEventListener('pointermove',e=>{
       if(last.pad)padSet(p);
       else moveCursor({x:G.cursor.x+(p.x-last.x)*1.7,y:G.cursor.y+(p.y-last.y)*1.7});
       activePointers.set(e.pointerId,{...p,pad:last.pad});
-    }else if(e.pointerType==='mouse'&&overPlate(p))moveCursor(p);
+    }else if(e.pointerType==='mouse'&&overPlate(p)&&!(oneHanded()&&activePointers.size))moveCursor(p);
   }
 });
 function endPtr(e){
@@ -891,7 +908,15 @@ function endPtr(e){
   activePointers.delete(e.pointerId);
   if(G?.charge?.id===e.pointerId)G.charge=null;
 }
-cv.addEventListener('pointerup',e=>{releasePitch(e.pointerId);endPtr(e);});
+cv.addEventListener('pointerup',e=>{
+  const releaseSwing=oneHanded()&&activePointers.get(e.pointerId)?.pad;
+  releasePitch(e.pointerId);
+  endPtr(e);
+  if(releaseSwing&&scene==='game'&&!homeConfirmOpen&&playerBatting()&&!G.swing&&battingPhases.includes(G.phase)){
+    padSet(toLogical(e));
+    doSwing(swingMode);
+  }
+});
 cv.addEventListener('pointercancel',endPtr);
 window.addEventListener('keydown',e=>{
   if(e.repeat||homeConfirmOpen)return;
@@ -1567,7 +1592,7 @@ function drawGame(){
     drawTactics(G.field);
   }else if(!stealing){
     drawDuel();
-    if(['ready','aim','windup','pitch','after'].includes(G.phase))drawControls();
+    if(G.phase==='aim'||battingPhases.includes(G.phase))drawControls();
   }
   if(G.phase==='banner'){
     buttons.length=0;drawShowcase(G.me,playerBatting()?G.me.idx:8,G.timer);
@@ -1633,6 +1658,12 @@ function matchButton(x,y,w,h,label,cb,on=false,size=14){
   }else glass(x,y,w,h,9);
   text(label,x+w/2,y+h/2,size,on?INK:'#f5faff');
   if(cb)hot(x,y,w,h,cb);
+}
+function drawBatControlPicker(cx,y){
+  display('打撃操作',cx-126,y+20,15);
+  Object.entries(BAT_CONTROLS).forEach(([mode,label],i)=>{
+    matchButton(cx-80+i*82,y,76,40,label,()=>setBatControl(mode),batControl===mode,15);
+  });
 }
 function countLamp(x,y,r,on,col){
   if(on){
@@ -1750,9 +1781,10 @@ function drawHistory(x,y,last){
   }else text(last.type+'  '+last.spd+' km/h',x+10,y+10,12,last.col,'left');
   text(last.call+(timing?'  '+timing:''),x+(wide?79:10),y+(wide?59:27),12,UI.gold,'left');
 }
-function aimPad(){
+function aimPad(held,fast){
   const {x,y,w,h}=PAD,cx=x+w/2,cy=y+h/2,zw=w/1.35,zh=h/1.35;
   glass(x,y,w,h,15);
+  if(held||fast)line(x+1,y+1,w-2,h-2,fast?UI.gold:MINT,14);
   ctx.save();
   ctx.strokeStyle='#84bee7';ctx.lineWidth=1.2;
   ctx.strokeRect(cx-zw/2,cy-zh/2,zw,zh);
@@ -1777,15 +1809,25 @@ function drawControls(){
   const wide=isWide(),bottom=VIEW.y+VIEW.h-12;
   if(playerBatting()){
     const w=wide?211:194,h=wide?147:109,y=bottom-h,x=rightEdge()-w-12;
-    Object.assign(PAD,{x:leftEdge()+12,y,w,h});aimPad();
+    const left=leftEdge()+12,rightHand=batControl==='right',single=oneHanded();
+    const fast=G.phase==='pitch'&&!G.swing&&G.D.guide&&Math.abs((G.ball.t-1)*G.ball.dur+SWING_LEAD)<.068;
+    const held=single&&[...activePointers.values()].some(p=>p.pad);
+    Object.assign(PAD,{x:rightHand?x:left,y,w,h});
+    aimPad(held,single&&fast);
     const bh=wide?41:34;
+    const bx=single?PAD.x:x,by=single?y-bh-8:y;
     for(const [i,m] of ['meet','power'].entries()){
       const bw=(w-6)/2;
-      matchButton(x+i*(bw+6),y,bw,bh,i?'強振':'ミート',()=>swingMode=m,swingMode===m,15);
+      matchButton(bx+i*(bw+6),by,bw,bh,i?'強振':'ミート',()=>swingMode=m,swingMode===m,15);
+    }
+    if(single){
+      const cx=(rightHand?left:x)+w/2,cy=y+h/2;
+      text(held?'タイミングを合わせて':'パッドで狙う',cx,cy-19,15,held?MINT:ICE,'center',INK,4);
+      display(fast?'今、離す！':'指を離して打つ',cx,cy+12,fast?26:21,fast?UI.gold:'#fff','center',INK,5);
+      return;
     }
     const top=y+bh+8,sh=h-bh-8;
     const power=swingMode==='power';
-    const fast=G.phase==='pitch'&&!G.swing&&G.D.guide&&Math.abs((G.ball.t-1)*G.ball.dur+SWING_LEAD)<.068;
     const g=ctx.createLinearGradient(x,top,x,top+sh);
     g.addColorStop(0,power?'#ff6655':'#fff287');g.addColorStop(1,power?'#be0b32':'#ffab12');
     band(x,top+5,w,sh,power?'#68031f':'#b84b08',16);
@@ -2913,7 +2955,7 @@ function streamers(){
 function drawHomeArt(){
   const {x,y,w,h}=VIEW,wide=isWide();
   const size=wide?h:W,ax=wide?x+w-size:x;
-  const cx=wide?(x+ax)/2+12:W/2;
+  const cx=wide?(x+ax)/2:W/2;
   if(!artFit('cover',ax,y,size,size)){
     artFit('stands',ax,y,size,size,true);
     display('★',ax+size/2,y+size*.38,66,UI.gold);
@@ -2928,9 +2970,10 @@ function drawHomeArt(){
   streamers();
   const pop=easeOut(clamp((tNow-stageTime)/.42,0,1));
   titleMark(cx,wide?y+188:y+416,(wide?1:.93)*(.84+.16*pop));
-  const top=y+(wide?343:564);
+  const top=y+(wide?329:550);
   action(cx-161,top,322,62,'試合をはじめる',menuAdvance);
   action(cx-133,top+81,266,47,'打撃練習',practiceStart,false);
+  drawBatControlPicker(cx,top+146);
   hot(ax,y+(wide?0:44),size,wide?size:317,menuAdvance);
 }
 function headSuffix(id){
@@ -3550,6 +3593,7 @@ function stealCandidate(){
 }
 function startSteal(i){
  if(i<0||i>1||!G.bases[i]||G.bases[i+1]||training)return false;
+ if(oneHanded())activePointers.clear();
  const p=G.bases[i],offense=playerBatting();
  const pitch=offense?((G.phase==='windup'?G.ball:cpuChoosePitch())):createPitch(G.selPitch,0,0,pitchSpeed(G.me.pitcher,G.selPitch),pitchScatter(G.me.pitcher,0),pitchSpin(G.me.pitcher,G.selPitch));
  const pitchTime=clamp(pitch.dur||.53,.38,.88)+.68;
@@ -3645,15 +3689,17 @@ function drawPause(){
  const {x,y,w,h}=VIEW;
  buttons.length=0;
  ctx.fillStyle='rgba(4,12,29,.78)';ctx.fillRect(x,y,w,h);
- const pw=360,ph=298,px=x+(w-pw)/2,py=y+(h-ph)/2,cx=px+pw/2;
+ const pw=360,ph=392,px=x+(w-pw)/2,py=y+(h-ph)/2,cx=px+pw/2;
  glass(px,py,pw,ph,16);
  band(cx-60,py-5,120,4,UI.cyan,4);
  display('タイム',cx,py+34,27);
  text(training?'打撃練習':G.inning+'回'+(playerBatting()?'表':'裏')+'    '+G.me.code+'  '+totalP()+'  –  '+totalC()+'  '+G.cpu.code,cx,py+65,15,ICE);
- display('フライの速さ',cx,py+105,16);
- FLY_SPEEDS.forEach((label,i)=>matchButton(px+18+i*110,py+124,104,40,label,()=>setFlySpeed(i),flySpeed===i,16));
- action(px+20,py+188,pw-40,48,training?'練習に戻る':'試合に戻る',closeHomeConfirm);
- matchButton(px+20,py+249,pw-40,34,training?'練習を終了してホームへ':'試合を終了してホームへ',leaveMatchForHome,false,14);
+ drawBatControlPicker(cx,py+89);
+ text(oneHanded()?'パッドで狙って、指を離すとスイング':'左のパッドで狙って、右のボタンでスイング',cx,py+149,14,ICE);
+ display('フライの速さ',cx,py+183,16);
+ FLY_SPEEDS.forEach((label,i)=>matchButton(px+18+i*110,py+202,104,40,label,()=>setFlySpeed(i),flySpeed===i,16));
+ action(px+20,py+266,pw-40,48,training?'練習に戻る':'試合に戻る',closeHomeConfirm);
+ matchButton(px+20,py+329,pw-40,40,training?'練習を終了してホームへ':'試合を終了してホームへ',leaveMatchForHome,false,14);
 }
 
 
